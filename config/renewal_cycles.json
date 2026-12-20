@@ -1,0 +1,57 @@
+{
+  "note": "Typical renewal cycles used to rank leads and to flag renewals. These are common patterns, not scheme rules. Check each scheme's current requirements, and correct this file if they change.",
+  "windows": {
+    "coming_up_months_before": 3,
+    "due_until_cycles": 2
+  },
+  "cycles": {
+    "SMETA 2-pillar": {
+      "months": 12,
+      "basis": "No fixed validity. Buyers commonly ask for a new audit every 1 to 2 years."
+    },
+    "SMETA 4-pillar": {
+      "months": 12,
+      "basis": "No fixed validity. Buyers commonly ask for a new audit every 1 to 2 years."
+    },
+    "SMETA (scope unknown)": {
+      "months": 12,
+      "basis": "No fixed validity. Buyers commonly ask for a new audit every 1 to 2 years."
+    },
+    "SLCP": {
+      "months": 12,
+      "basis": "Verified assessments are usually repeated every year."
+    },
+    "WRAP": {
+      "months": 12,
+      "basis": "New WRAP certificates are annual since 1 March 2026 (two-year Platinum certificates ended); see config/market_rules.json."
+    },
+    "amfori BSCI": {
+      "months": 12,
+      "basis": "Re-audit timing depends on the audit rating; often 1 to 2 years."
+    },
+    "Higg FSLM": {
+      "months": 12,
+      "basis": "Usually verified every year."
+    },
+    "SA8000": {
+      "months": 36,
+      "basis": "Certificates usually run 3 years, with surveillance audits in between."
+    },
+    "ISO 9001": {
+      "months": 36,
+      "basis": "Certificates usually run 3 years, with surveillance audits in between."
+    },
+    "ISO 14001": {
+      "months": 36,
+      "basis": "Certificates usually run 3 years, with surveillance audits in between."
+    },
+    "ISO 45001": {
+      "months": 36,
+      "basis": "Certificates usually run 3 years, with surveillance audits in between."
+    },
+    "ISO 50001": {
+      "months": 36,
+      "basis": "Certificates usually run 3 years, with surveillance audits in between."
+    }
+  }
+}

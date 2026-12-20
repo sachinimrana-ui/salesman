@@ -19,7 +19,10 @@ jobs:
       - run: pytest -q
       - name: No lead data in the repository
         run: |
-          bad=$(git ls-files | grep -Ei '\.(xlsx|xls|xlsm|csv|tsv|json|jsonl)$|^leads/' | grep -vE '^(examples/sample_leads\.json|config/[^/]+\.json)$' || true)
+          bad=$(git ls-files | grep -Ei '\.(xlsx|xls|xlsm|csv|tsv|json|jsonl)$|^leads/' | grep -vE '^(examples/sample_leads\.json|examples/demo-workbook\.xlsx|evals/evals\.json|config/[^/]+\.json)$' || true)
+          if git ls-files | grep -qx 'config/seller-profile.local.json'; then
+            echo "config/seller-profile.local.json holds your own details and must not be committed." && exit 1
+          fi
           if [ -n "$bad" ]; then
             echo "Lead data files must not be committed:" && echo "$bad" && exit 1
           fi

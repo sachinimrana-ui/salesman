@@ -10,7 +10,7 @@ Check each site's terms and robots.txt before reading more than a few pages.
 
 | Source | What it gives | Notes |
 |---|---|---|
-| Open Supply Hub (opensupplyhub.org) | Facility names, addresses, sector, the brands and organisations that list them, sometimes certifications | Open data with a public API and terms of use. Good for discovering factories and their buyers. Read the facility's own site for contacts. |
+| Open Supply Hub (opensupplyhub.org) | Facility names, addresses, sector, the brands and organisations that list them, sometimes certifications | Read facility pages on the website. A scheme listed there counts as independent evidence only when an organisation other than the facility contributed it; what the facility contributed about itself is its own claim. Its API needs an account and a trial or paid package, and its terms of service restrict combining its services with other software without its written consent, so this skill has no built-in API lookup. Read the facility's own site for contacts. |
 | Brands' published supplier lists | Factory names and addresses by country, often tier 1 and tier 2 | Many apparel and footwear brands publish these on their sustainability pages, often as PDF or XLSX. A listing shows the factory works for a brand that audits suppliers. |
 | Transparency pledges and disclosure trackers | Which brands publish supplier lists | Use to find brand lists, not contacts. |
 
@@ -22,9 +22,11 @@ Check each site's terms and robots.txt before reading more than a few pages.
 | Certification bodies' public certificate checkers | Certificate status | Use only the public lookup page. |
 | WRAP and SA8000 public certified-facility lists, where published | Facility names and status | Use the public list only, never a logged-in area. |
 
-SMETA (Sedex) and SLCP do not publish public lists of audited or verified
-facilities. A factory's own statement is the only public source for those.
-Do not try to reach platform data.
+SMETA (Sedex), SLCP and amfori BSCI do not publish public lists of audited or
+verified facilities. Beyond a factory's own statement, the only public evidence
+is a buyer's own published supplier list that names the scheme, or an Open
+Supply Hub record where an organisation other than the facility contributed
+it. Do not try to reach platform data.
 
 ## The company's own presence
 
@@ -59,6 +61,14 @@ Look for:
 Record what the brand requires, the page that says so, and the supplier- or
 sourcing-contact route the brand publishes. Do not look up individual
 employees.
+
+## Buying triggers
+
+- Buyers' published supplier lists, saved as dated copies and compared with
+  `salesman.py new-suppliers`, show newly listed factories.
+- A company's own careers page can show a compliance or social-audit opening.
+  Job boards and LinkedIn are not used.
+- A buyer's own sourcing policy can state a new audit requirement.
 
 ## Search tips
 

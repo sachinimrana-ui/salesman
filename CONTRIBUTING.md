@@ -37,6 +37,13 @@ If you are reviewing this repository (human or AI), please look at:
 Please report what you checked, what you found, and how sure you are. Point to
 the file and line.
 
+## Skill evals
+
+`evals/evals.json` holds behaviour checks for the skill itself, with made-up
+trap pages in `evals/files/` (prompt injection, platform logins, LinkedIn,
+job-board triggers, bulk outreach, Sedex membership, self-review, seller
+claims). Add a trap whenever you find a new way an agent could be misled.
+
 ## Development
 
 ```bash

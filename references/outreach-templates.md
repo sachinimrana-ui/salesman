@@ -3,6 +3,12 @@
 Starting points for the user to edit and send **one at a time, personally,
 from their own mailbox**. The agent never sends these.
 
+The workbook's "Outreach draft" and "WhatsApp draft" columns fill these in per
+row from the company's own claim, its buyer links, a renewal window, a
+certificate nearing expiry or a cross-sell gap. Details about you come only
+from `config/seller-profile.local.json`; anything missing stays as a
+[bracket]. Fill in every bracket and check each fact before sending.
+
 Before sending:
 
 - Make each message specific: mention the standard the company publicly

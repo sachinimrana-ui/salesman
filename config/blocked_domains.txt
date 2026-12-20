@@ -30,3 +30,16 @@ contactout.com
 signalhire.com
 snov.io
 clearbit.com
+
+# Job boards. Compliance-hiring triggers come only from a company's own careers page.
+indeed.com
+naukri.com
+glassdoor.com
+glassdoor.co.in
+monster.com
+foundit.in
+shine.com
+timesjobs.com
+jobstreet.com
+jobstreet.co.id
+bdjobs.com

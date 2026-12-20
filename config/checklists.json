@@ -1,0 +1,57 @@
+{
+  "note": "Readiness checklists, written for factories to prepare before an audit. Scheme notes are included only for schemes whose current version was checked on the scheme owner's own site; each has its source and the date it was checked. Not a scheme's official checklist.",
+  "general": {
+    "title": "Documents most social audits ask to see",
+    "items": [
+      "Business, factory and trade licences and registrations, all current",
+      "A personnel file for every worker, with proof of age",
+      "Employment contracts or appointment letters",
+      "Attendance and working-hours records, usually for the last 12 months",
+      "Payroll records, payslips and proof of wage payment",
+      "Overtime records and approvals",
+      "Leave and holiday records",
+      "Written policies on child labour, forced labour, harassment, discrimination, grievances and freedom of association",
+      "Fire safety certificate or approval, evacuation plan and drill records",
+      "First-aid arrangements, personal protective equipment and machine guarding",
+      "Chemical inventory with safety data sheets",
+      "Building and electrical safety certificates where the law requires them",
+      "Grievance records and worker committee minutes",
+      "A list of subcontractors and labour agencies, with their compliance documents",
+      "Environmental permits and waste records"
+    ]
+  },
+  "schemes": {
+    "WRAP": {
+      "checked_on": "2026-12-20",
+      "sources": [
+        "https://wrapcompliance.org/en/about/what-we-do/12-principles/",
+        "https://wrapcompliance.org/en/update-to-wrap-certification-program/"
+      ],
+      "notes": [
+        "WRAP audits cover its 12 Principles: Compliance with Laws and Workplace Regulations; Prohibition of Forced Labor; Prohibition of Child Labor; Prohibition of Harassment and Abuse; Compensation and Benefits; Hours of Work; Prohibition of Discrimination; Health and Safety; Freedom of Association and Collective Bargaining; Environment; Customs Compliance; Security.",
+        "Keep records for customs compliance and facility security, since two of the principles cover them.",
+        "Since 1 March 2026, new WRAP certificates are annual, so plan for a yearly audit."
+      ]
+    },
+    "SLCP": {
+      "checked_on": "2026-12-20",
+      "sources": [
+        "https://slconvergence.org/updates/slcp-launches-caf-v20-making-social-assessments-simpler-for-smaller-facilities"
+      ],
+      "notes": [
+        "SLCP launched version 2.0 of its Converged Assessment Framework on 9 December 2026, with about 30 per cent fewer questions for facilities.",
+        "The assessment runs on an SLCP host platform; SLCP's announcement names Worldly and Retraced for CAF v2.0.",
+        "A verifier checks the facility's answers, so keep evidence ready for every answer."
+      ]
+    },
+    "SA8000": {
+      "checked_on": "2026-12-20",
+      "sources": [
+        "https://sa-intl.org/now-available-sa80002026/"
+      ],
+      "notes": [
+        "SAI published SA8000:2026 on 1 January 2026. Read the new standard and SAI's transition guidance before planning the audit, because the transition dates were not checked here."
+      ]
+    }
+  }
+}

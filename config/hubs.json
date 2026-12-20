@@ -1,5 +1,5 @@
 {
-  "note": "Industrial hubs and search terms for the 'queries' command. Local-language terms were written by an AI and need checking by a native speaker. Corrections and new hubs are welcome.",
+  "note": "Industrial hubs and search terms for the 'queries' command. Local-language terms were written by an AI and need checking by a native speaker. Corrections and new hubs are welcome. 'areas' are nearby towns grouped with the hub for travel planning.",
   "hubs": [
     {
       "name": "Tiruppur",
@@ -7,8 +7,17 @@
       "country": "India",
       "region": "Tamil Nadu",
       "language": "Tamil",
-      "sectors": ["knitwear", "garment"],
-      "local_terms": ["பின்னலாடை நிறுவனம்", "ஆடை உற்பத்தியாளர்"]
+      "sectors": [
+        "knitwear",
+        "garment"
+      ],
+      "local_terms": [
+        "பின்னலாடை நிறுவனம்",
+        "ஆடை உற்பத்தியாளர்"
+      ],
+      "areas": [
+        "Tirupur"
+      ]
     },
     {
       "name": "Surat",
@@ -16,8 +25,16 @@
       "country": "India",
       "region": "Gujarat",
       "language": "Gujarati",
-      "sectors": ["textile", "synthetic fabric", "dyeing and printing"],
-      "local_terms": ["કાપડ ઉત્પાદક", "કાપડ મિલ"]
+      "sectors": [
+        "textile",
+        "synthetic fabric",
+        "dyeing and printing"
+      ],
+      "local_terms": [
+        "કાપડ ઉત્પાદક",
+        "કાપડ મિલ"
+      ],
+      "areas": []
     },
     {
       "name": "Noida",
@@ -25,8 +42,17 @@
       "country": "India",
       "region": "Uttar Pradesh",
       "language": "Hindi",
-      "sectors": ["garment", "apparel export"],
-      "local_terms": ["वस्त्र निर्माता", "परिधान निर्यातक"]
+      "sectors": [
+        "garment",
+        "apparel export"
+      ],
+      "local_terms": [
+        "वस्त्र निर्माता",
+        "परिधान निर्यातक"
+      ],
+      "areas": [
+        "Greater Noida"
+      ]
     },
     {
       "name": "Agra",
@@ -34,8 +60,15 @@
       "country": "India",
       "region": "Uttar Pradesh",
       "language": "Hindi",
-      "sectors": ["footwear", "leather"],
-      "local_terms": ["जूता निर्माता", "चमड़ा उद्योग"]
+      "sectors": [
+        "footwear",
+        "leather"
+      ],
+      "local_terms": [
+        "जूता निर्माता",
+        "चमड़ा उद्योग"
+      ],
+      "areas": []
     },
     {
       "name": "Dhaka",
@@ -43,8 +76,21 @@
       "country": "Bangladesh",
       "region": "Dhaka Division",
       "language": "Bengali",
-      "sectors": ["garment", "knitwear", "RMG"],
-      "local_terms": ["পোশাক কারখানা", "তৈরি পোশাক"]
+      "sectors": [
+        "garment",
+        "knitwear",
+        "RMG"
+      ],
+      "local_terms": [
+        "পোশাক কারখানা",
+        "তৈরি পোশাক"
+      ],
+      "areas": [
+        "Gazipur",
+        "Savar",
+        "Ashulia",
+        "Narayanganj"
+      ]
     },
     {
       "name": "Jakarta",
@@ -52,9 +98,23 @@
       "country": "Indonesia",
       "region": "Jakarta and West Java",
       "language": "Bahasa Indonesia",
-      "sectors": ["garment", "footwear"],
-      "local_terms": ["pabrik garmen", "produsen pakaian", "pabrik sepatu"],
-      "local_audit_terms": ["audit sosial pabrik", "audit kepatuhan sosial pabrik garmen"]
+      "sectors": [
+        "garment",
+        "footwear"
+      ],
+      "local_terms": [
+        "pabrik garmen",
+        "produsen pakaian",
+        "pabrik sepatu"
+      ],
+      "local_audit_terms": [
+        "audit sosial pabrik",
+        "audit kepatuhan sosial pabrik garmen"
+      ],
+      "areas": [
+        "Tangerang",
+        "Bekasi"
+      ]
     },
     {
       "name": "Bandung",
@@ -62,9 +122,41 @@
       "country": "Indonesia",
       "region": "West Java",
       "language": "Bahasa Indonesia",
-      "sectors": ["textile", "garment"],
-      "local_terms": ["pabrik tekstil", "pabrik garmen"],
-      "local_audit_terms": ["audit sosial pabrik tekstil"]
+      "sectors": [
+        "textile",
+        "garment"
+      ],
+      "local_terms": [
+        "pabrik tekstil",
+        "pabrik garmen"
+      ],
+      "local_audit_terms": [
+        "audit sosial pabrik tekstil"
+      ],
+      "areas": [
+        "Cimahi"
+      ]
+    },
+    {
+      "name": "Ho Chi Minh City",
+      "local_name": "Thành phố Hồ Chí Minh",
+      "country": "Vietnam",
+      "region": "Southeast Vietnam",
+      "language": "Vietnamese",
+      "sectors": [
+        "garment",
+        "footwear"
+      ],
+      "local_terms": [
+        "nhà máy may",
+        "công ty may mặc",
+        "nhà máy giày"
+      ],
+      "areas": [
+        "Saigon",
+        "HCMC",
+        "TP.HCM"
+      ]
     }
   ]
 }

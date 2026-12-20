@@ -60,10 +60,13 @@ The first sheet of the demo workbook, a few columns, all made up:
 | 2 | Placeholder Apparel Brand | 45 | | SMETA 4-pillar; amfori BSCI | | supplier contact page |
 | 3 | Example Garments Pvt Ltd | 40 | Estimate from public dates: SMETA 4-pillar renewal coming up | SMETA 4-pillar; SLCP; amfori BSCI | 250-500 | A. Placeholder (Compliance Manager) |
 
-The other sheets hold every lead by country and buyer, sorted by score, with
-the claim quote and its source, the renewal window, certificate expiry, buyer
-links, the reviewer's verdict and notes, email and WhatsApp drafts, and your
-follow-up columns (Owner, Status, Last contact, Next step, Next follow-up).
+A **Trips** sheet groups the best leads by industrial hub (Tiruppur, Surat,
+Dhaka, Ho Chi Minh City and more), so one auditor trip can cover several
+factories. The other sheets hold every lead by country and buyer, sorted by
+score, with the claim quote and its source, the renewal window, certificate
+expiry, buyer links, the reviewer's verdict and notes, a three-touch set of
+drafts (day 1 email, day 5 email nudge, day 12 WhatsApp), and your follow-up
+columns (Owner, Status, Last contact, Next step, Next follow-up).
 
 ## Install as a skill
 
@@ -125,6 +128,7 @@ All commands:
 | `check-emails` | Checks each email domain has a mail server, in DNS only; sends nothing |
 | `new-suppliers` | Compares two saved copies of a buyer's supplier list and lists new factories |
 | `recheck` | Lists leads whose renewal is due or whose certificate expires soon |
+| `checklists` | Writes a one-page readiness checklist per factory, for schemes with checked notes |
 | `queries` | Search queries for a hub, in English and the local language |
 | `checkpoint` | Logs progress so a long run can resume |
 | `export-csv` | One CSV for your CRM: `--preset generic`, `hubspot` or `pipedrive` |
@@ -165,6 +169,10 @@ workbook's About sheet says so.
 - **Cross-sell**: factories with ISO 9001, WRAP, Sedex membership or amfori
   BSCI but no published SMETA or SLCP audit.
 - **Sedex membership is not an audit**, and SMETA is tagged by pillar scope.
+- **Combined-audit break-up**: factories that claim amfori BSCI with another
+  social scheme may now need separate audits.
+- **ISO certification body** from public certificate records, to judge the
+  pitch. Never recorded for SMETA or SLCP, whose auditors aren't public.
 - `config/market_rules.json` lists the scheme and regulation changes the
   scoring relies on, each with its source and the date it was checked.
 
@@ -202,6 +210,11 @@ Built into the skill and the script. Full text:
 - Not a contact database. It ships none and builds none for sharing.
 - Not a mass-mailing or messaging tool.
 - Not a way to see who holds an audit on any platform.
+
+## Roadmap
+
+See [`ROADMAP.md`](ROADMAP.md) for what's planned and what was left out on
+purpose, with the reasons.
 
 ## Review and contribute
 

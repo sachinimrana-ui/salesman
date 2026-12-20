@@ -39,6 +39,8 @@ one company.
 | `trigger_detail` | text | no | One line, for example "newly listed by Buyer B". |
 | `trigger_source_url` | URL | with a trigger | A compliance-hiring trigger must be on the company's own website. |
 | `trigger_date` | `YYYY-MM-DD` | with a trigger | When the signal was seen. |
+| `iso_certification_body` | text | no | The body that issued an ISO certificate, from a public certificate record. ISO only. |
+| `iso_certification_body_source_url` | URL | with `iso_certification_body` | The public certificate record. |
 | `email_check` | `mail server found`, `no mail server found`, `domain not found`, `free-mail provider`, `not checked` | no | Set by `check-emails` (DNS only). |
 | `contact_check` | `found on page`, `not found`, `not checked` | if phones or emails are given | Whether every phone and email appears on `contact_source_url`. Set by `check-contacts` or the reviewer. |
 | `verification_status` | `Verified`, `Partly verified`, `Claim only`, `Could not confirm` | yes | The head reviewer's verdict. See SKILL.md section 6. |

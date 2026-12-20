@@ -112,8 +112,8 @@ def test_build_and_diff(tmp_path):
     counts = salesman.write_workbook(salesman.dedupe(records), out, scope)
     assert counts == {"Examplestan": 2, "Samplonia": 1, "Brands - Examplestan": 1}
     wb = load_workbook(out)
-    assert wb.sheetnames == ["About this file", "Call list", "Examplestan", "Samplonia", "Brands - Examplestan",
-                             "Sources"]
+    assert wb.sheetnames == ["About this file", "Call list", "Trips", "Examplestan", "Samplonia",
+                             "Brands - Examplestan", "Sources"]
 
     prev = salesman.read_previous_keys(out)
     assert salesman.new_only(records, prev) == []
@@ -958,3 +958,87 @@ def test_market_rules_have_sources():
         assert rule["source_url"].startswith("https://") and rule["checked_on"]
     text = json.dumps(rules).lower()
     assert "per man-day" not in text and "$" not in text  # no competitor pricing
+
+
+
+# --- roadmap items (pull request 4) ---------------------------------------------
+
+def test_hub_clustering(tmp_path):
+    from openpyxl import load_workbook
+
+    def lead(name, city, country="India"):
+        return salesman.normalise(good_factory(company=name, city=city, country=country, emails=[f"{name}@example.com"],
+                                               contact_source_url="https://example.com/c",
+                                               contact_check="found on page"))
+    recs = [lead("A", "Tirupur"), lead("B", "Tiruppur"), lead("C", "திருப்பூர்"), lead("D", "Noida"),
+            lead("E", "Gazipur", "Bangladesh"), lead("F", "Nowhere Town")]
+    assert salesman.hub_of(recs[0]) == "Tiruppur" and salesman.hub_of(recs[4]) == "Dhaka"
+    assert salesman.hub_of(recs[5]) == "Nowhere Town"
+    out = tmp_path / "w.xlsx"
+    salesman.write_workbook(recs, out, today=TODAY, profile={})
+    trips = [r for r in load_workbook(out)["Trips"].iter_rows(min_row=2, values_only=True)]
+    assert trips[0][0] == "Tiruppur" and trips[0][2] == 3
+    assert call_list(out)[0]["Hub / travel cluster"] in {"Tiruppur", "Noida", "Dhaka", "Nowhere Town"}
+
+
+def test_three_touch_followups(tmp_path):
+    from openpyxl import load_workbook
+
+    a = salesman.normalise(good_factory(company="Touch A", phones=["+00 0000 000011"], standards=["SLCP"],
+                                        cert_or_audit_date="2025-06", contact_source_url="https://example.com/c",
+                                        contact_check="found on page"))
+    b = salesman.normalise(good_factory(company="Touch B", phones=["+00 0000 000012"],
+                                        contact_source_url="https://example.com/c", contact_check="found on page"))
+    out = tmp_path / "w.xlsx"
+    follow = {salesman.name_key(a): {"Last contact": "2026-12-01"},
+              salesman.name_key(b): {"Status": "Do not contact"}}
+    salesman.write_workbook([a, b], out, today=TODAY, profile={}, followups=follow)
+    rows = {r["Company"]: r for _, r in salesman.iter_lead_rows(load_workbook(out))}
+    ra, rb = rows["Touch A"], rows["Touch B"]
+    assert ra["Follow-up day 5 (email draft)"].startswith("Send only if there has been no reply.")
+    assert "renewal" not in ra["Follow-up day 5 (email draft)"] or "SLCP" in ra["Follow-up day 5 (email draft)"]
+    assert "won't message again" in ra["Follow-up day 12 (WhatsApp draft)"]
+    assert ra["Follow-up dates"] == "Day 5: 2026-12-05; day 12: 2026-12-12"
+    assert rb["Follow-up day 5 (email draft)"].startswith("Stopped")
+    assert rb["Follow-up day 12 (WhatsApp draft)"].startswith("Stopped")
+
+
+def test_readiness_checklists(tmp_path):
+    recs = [good_factory(company="Wrap Co", standards=["WRAP"]),
+            good_factory(company="Smeta Co", standards=["SMETA 4-pillar"]),
+            good_factory(company="Slcp Co", standards=["SLCP"])]
+    paths = salesman.write_checklists(recs, tmp_path / "lists", profile={})
+    names = sorted(p.name for p in paths)
+    assert names == ["slcp-co-SLCP-checklist.md", "wrap-co-WRAP-checklist.md"]  # no SMETA: version not confirmed
+    text = (tmp_path / "lists" / "wrap-co-WRAP-checklist.md").read_text()
+    assert "Prohibition of Forced Labor" in text and "not the scheme's official checklist" in text
+    assert "https://wrapcompliance.org/" in text
+    ctx = salesman.link_context([salesman.normalise(recs[0])])
+    assert "WRAP readiness checklist" in salesman.outreach_draft(salesman.normalise(recs[0]), ctx, TODAY, {})
+    assert "checklist" not in salesman.outreach_draft(salesman.normalise(recs[1]), ctx, TODAY, {})
+
+
+def test_checklist_config_has_sources():
+    data = json.loads((ROOT / "config" / "checklists.json").read_text())
+    assert "SMETA 4-pillar" not in data["schemes"]
+    for scheme in data["schemes"].values():
+        assert scheme["sources"] and scheme["checked_on"]
+
+
+def test_iso_certification_body_rules():
+    ok = good_factory(standards=["ISO 9001"], iso_certification_body="Example Certification Ltd",
+                      iso_certification_body_source_url="https://www.iafcertsearch.org/x")
+    assert errors_of(ok) == []
+    assert any("public certificate record" in e for e in
+               errors_of(good_factory(standards=["ISO 9001"], iso_certification_body="X")))
+    assert any("only for ISO" in e for e in errors_of(good_factory(
+        standards=["SMETA 4-pillar"], iso_certification_body="X",
+        iso_certification_body_source_url="https://example.org/x")))
+
+
+def test_combined_audit_flag():
+    r = salesman.normalise(good_factory(standards=["amfori BSCI", "SMETA 2-pillar"]))
+    assert "single-scheme audits only since 1 December 2025" in salesman.combined_audit_flag(r)
+    assert "combined-audit break-up +10" in salesman.lead_score(r, TODAY)[1]
+    assert salesman.combined_audit_flag(salesman.normalise(good_factory(standards=["amfori BSCI"]))) == ""
+    assert salesman.combined_audit_flag(salesman.normalise(good_factory(standards=["SMETA 2-pillar"]))) == ""

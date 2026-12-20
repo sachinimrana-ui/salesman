@@ -1,0 +1,138 @@
+# salesman
+
+An open, downloadable AI skill that finds sales leads for **social-compliance
+audit and consulting services**, using public sources only.
+
+You tell it which countries and standards to look at (for example SMETA/Sedex,
+SLCP, amfori BSCI, WRAP, SA8000, ISO 9001/14001/45001). It looks for:
+
+- **factories** that publicly say they work to those standards, and
+- **brands and buyers** that publicly require social code-of-conduct audits
+  from their suppliers,
+
+and gives you an Excel workbook: one sheet per country, one brand sheet per
+country, a sources sheet and a notes sheet. Every row says what the company
+claims, where it said so, and the date it was seen.
+
+This repository ships **no lead data**: no company names, no contacts. You run
+the skill yourself and the results stay on your machine.
+
+## Why it exists
+
+Auditors and compliance consultants spend hours searching factory websites,
+supply-chain databases and brand supplier lists by hand. This skill writes that
+method down so an AI agent can do the legwork consistently, with sources, and
+without crossing the lines that matter in this industry: no scraping of audit
+platforms, no bought contact lists, no spam.
+
+It is a shared, open method. Improve it, argue with it, and send changes back.
+
+## What's in the box
+
+```
+SKILL.md                         The skill: the method the agent follows
+references/guardrails.md         Rules that hold on every run
+references/sources.md            Where to look, and how
+references/schema.md             The record format
+references/outreach-templates.md Draft emails for you to edit and send yourself
+config/blocked_domains.txt       Domains that may never be a source
+scripts/salesman.py              Validate, de-duplicate, build workbook, diff, robots check
+examples/sample_leads.json       Made-up example records (reserved example domains)
+tests/                           Tests for the script
+```
+
+## Install
+
+You need Python 3.10 or newer and `openpyxl`:
+
+```bash
+pip install -r requirements.txt
+```
+
+**Claude Code:** clone or copy this folder into your skills folder.
+
+```bash
+git clone https://github.com/sachinimrana-ui/salesman ~/.claude/skills/salesman
+```
+
+**Claude apps that support custom skills:** zip this folder (the zip must
+contain the `salesman` folder with `SKILL.md` at its top) and upload it where
+your app manages skills. See Anthropic's documentation on Agent Skills for the
+current steps.
+
+**Other agents:** `SKILL.md` is plain Markdown. Give it to any agent that can
+search the web and run Python, as instructions.
+
+## Use
+
+Ask your agent in plain words, for example:
+
+> Use the salesman skill. Find apparel and footwear factories in India that
+> publicly mention SMETA, SLCP or amfori BSCI, and brands sourcing from India
+> that require social audits. About 25 factories.
+
+> Run salesman again for Indonesia, SLCP only, and give me only leads that
+> aren't in last week's workbook.
+
+The agent searches, checks each company's own pages, writes the records to a
+JSON file, and runs the script:
+
+```bash
+python3 scripts/salesman.py validate leads.json
+python3 scripts/salesman.py build leads.json -o leads/salesman-leads.xlsx
+python3 scripts/salesman.py diff leads.json --previous leads/last-week.xlsx -o leads/new.xlsx
+python3 scripts/salesman.py robots https://www.example.com/contact
+```
+
+Try it on the made-up sample:
+
+```bash
+python3 scripts/salesman.py build examples/sample_leads.json -o leads/sample.xlsx
+```
+
+## Guardrails
+
+These are built into the skill and the script. Full text:
+[`references/guardrails.md`](references/guardrails.md).
+
+1. **Public, company-published information only.** Contacts go in the sheet
+   only if the company published them for business contact.
+2. **No audit platforms, no logins, no data brokers.** Never Sedex, the SLCP
+   Gateway, amfori or similar platforms, even with your own account. Never
+   LinkedIn profiles or lead databases. The script refuses records sourced
+   from `config/blocked_domains.txt`.
+3. **Be a polite visitor.** Respect robots.txt and site terms, read at human
+   pace, never bypass logins or CAPTCHAs.
+4. **Every row has a source URL and a date seen.**
+5. **A claim is not a certificate.** The sheet records claims, not proof.
+6. **The agent never sends outreach.** It can draft messages; you send them,
+   one at a time, from your own mailbox.
+7. **Data protection is your responsibility.** Contact details of named people
+   are personal data under laws such as India's DPDP Act 2023, the EU and UK
+   GDPR and Indonesia's PDP Law 2022. Honour opt-outs. This is not legal advice.
+8. **Keep lead files private.** `.gitignore` excludes `leads/` and
+   spreadsheets, and CI fails if one is committed.
+
+## What it is not
+
+- Not a contact database. It ships none and builds none for sharing.
+- Not a mass-mailing tool.
+- Not a way to see who holds an audit on any platform. SMETA and SLCP data
+  on those platforms is shared under their terms, and is out of scope.
+
+## Review and contribute
+
+This project is meant to be read critically, by people and by other AI
+models. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the review checklist and
+how to send changes.
+
+Good first contributions:
+
+- better search patterns for a country or language
+- new public sources (open data, public registers) with their terms noted
+- additions to the blocked-domain list
+- tests for edge cases in `scripts/salesman.py`
+
+## License
+
+MIT. See [`LICENSE`](LICENSE).

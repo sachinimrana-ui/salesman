@@ -1,0 +1,35 @@
+# Record schema
+
+Input to `scripts/salesman.py` is a JSON file holding a list of records (or an
+object with a `records` list and an optional `scope` object). Each record is
+one company.
+
+## Fields
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `kind` | `"factory"` or `"brand"` | yes | Sheet type. |
+| `company` | text | yes | Name as the company writes it. |
+| `country` | text | yes | Country of the facility (factories) or the sourcing country the brand page covers (brands). |
+| `city` | text | no | City or industrial area. |
+| `state` | text | no | State or province. |
+| `sector` | text | no | For example apparel, footwear, leather, home textiles. |
+| `standards` | list of text | factories: yes | Standards the company publicly claims. Allowed values are in `ALLOWED_STANDARDS` in `scripts/salesman.py` (case-insensitive, common spellings mapped). |
+| `requirements` | text | brands: yes | What the brand asks of suppliers, in your words (for example "SMETA 4-pillar or amfori BSCI for tier 1"). |
+| `claim_evidence` | text, at most 25 words | factories: yes | Short quote showing the claim. |
+| `claim_source_url` | URL | yes | Page that shows the claim or requirement. |
+| `cert_or_audit_date` | `YYYY-MM-DD`, `YYYY-MM` or `YYYY` | no | Only if the company publishes it. |
+| `contact_person` | text | no | Only if the company publishes the name for business contact. |
+| `contact_role` | text | no | As published. |
+| `phones` | list of text | no | As published. |
+| `emails` | list of text | no | As published. |
+| `website` | URL | no | Company home page. |
+| `contact_page` | URL | no | Brands: supplier-contact or vendor-onboarding page. |
+| `contact_source_url` | URL | if phones or emails are given | Page where the contact details were published. |
+| `date_seen` | `YYYY-MM-DD` | yes | Date you read the source. |
+| `notes` | text | no | Anything a reader should know: doubts, old claims, "published by company as contact". |
+
+## Example
+
+See `examples/sample_leads.json`. All names, numbers and addresses there are
+made up and use reserved example domains.

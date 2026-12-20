@@ -1,0 +1,32 @@
+# Domains that may never be used as a source for a salesman record.
+# One domain per line. A domain also blocks all of its subdomains.
+# Add to this list freely; remove only with a reason in the pull request.
+
+# Audit and certification platforms: member and report data is not for prospecting.
+sedex.com
+sedexglobal.com
+slconvergence.org
+amfori.org
+wrapcompliance.org
+sa-intl.org
+higg.org
+worldly.io
+
+# Social networks and people profiles.
+linkedin.com
+facebook.com
+instagram.com
+x.com
+twitter.com
+
+# Data brokers, lead databases and people-search sites.
+zoominfo.com
+apollo.io
+rocketreach.co
+lusha.com
+hunter.io
+seamless.ai
+contactout.com
+signalhire.com
+snov.io
+clearbit.com

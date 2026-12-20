@@ -1,0 +1,65 @@
+{
+  "scope": {
+    "countries": ["Examplestan", "Samplonia"],
+    "standards": ["SMETA", "SLCP", "amfori BSCI"],
+    "sectors": ["apparel", "footwear"],
+    "note": "Every name, number and address in this file is made up. The domains are reserved example domains."
+  },
+  "records": [
+    {
+      "kind": "factory",
+      "company": "Example Garments Pvt Ltd",
+      "country": "Examplestan",
+      "city": "Sample City",
+      "sector": "apparel",
+      "standards": ["Sedex", "SLCP"],
+      "claim_evidence": "Our facility is SMETA 4-pillar audited and completed SLCP verification.",
+      "claim_source_url": "https://www.example.com/compliance",
+      "cert_or_audit_date": "2026-03",
+      "contact_person": "A. Placeholder",
+      "contact_role": "Compliance Manager",
+      "phones": ["+00 0000 000001"],
+      "emails": ["compliance@example.com"],
+      "website": "https://www.example.com",
+      "contact_source_url": "https://www.example.com/contact",
+      "date_seen": "2026-12-01"
+    },
+    {
+      "kind": "factory",
+      "company": "Example Garments Private Limited",
+      "country": "Examplestan",
+      "standards": ["amfori BSCI"],
+      "claim_evidence": "Member factory under amfori BSCI monitoring.",
+      "claim_source_url": "https://www.example.com/about",
+      "website": "https://example.com",
+      "date_seen": "2026-12-02",
+      "notes": "Same company as the row above, found from a second page."
+    },
+    {
+      "kind": "factory",
+      "company": "Sample Footwear Works",
+      "country": "Samplonia",
+      "city": "Demo Town",
+      "sector": "footwear",
+      "standards": ["SLCP"],
+      "claim_evidence": "We share our verified SLCP assessment with customers.",
+      "claim_source_url": "https://www.example.net/sustainability",
+      "emails": ["footwear.desk@example.net"],
+      "contact_source_url": "https://www.example.net/contact",
+      "website": "https://www.example.net",
+      "date_seen": "2026-12-01",
+      "notes": "Published by company as its contact."
+    },
+    {
+      "kind": "brand",
+      "company": "Placeholder Apparel Brand",
+      "country": "Examplestan",
+      "sector": "apparel",
+      "requirements": "Tier 1 suppliers need a SMETA 4-pillar or amfori BSCI audit every 12 to 24 months.",
+      "standards": ["SMETA", "amfori BSCI"],
+      "claim_source_url": "https://www.example.org/supplier-code",
+      "contact_page": "https://www.example.org/suppliers/contact",
+      "date_seen": "2026-12-01"
+    }
+  ]
+}

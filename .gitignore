@@ -1,0 +1,14 @@
+# Lead data is personal data. Never commit it.
+leads/
+*.xlsx
+*.xls
+*.csv
+*.json
+!examples/sample_leads.json
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+dist/

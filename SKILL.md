@@ -1,6 +1,6 @@
 ---
 name: salesman
-description: Finds B2B sales leads for social-compliance audit and consulting services from public sources only. Given countries and standards (for example SMETA/Sedex, SLCP, amfori BSCI, WRAP, SA8000, ISO 9001/14001/45001), it looks for factories that publicly say they hold or follow those standards, and for brands and buyers that publicly require social code-of-conduct audits from suppliers. It records only contact details the company itself publishes, with the source URL and the date seen, and writes an Excel workbook with one sheet per country plus brand sheets. It can also produce a "new leads only" list against an earlier workbook. Use when someone asks to build, refresh or extend a prospect or lead list of factories, suppliers, exporters, brands or buyers for audit, certification, verification or compliance-consulting services. It never logs in to audit platforms, never buys or scrapes personal data, and never sends outreach itself.
+description: Finds B2B sales leads for social-compliance audit and consulting services from public sources only. Given countries and standards (for example SMETA/Sedex, SLCP, amfori BSCI, WRAP, SA8000, ISO 9001/14001/45001), it looks for factories that publicly say they hold or follow those standards, and for brands and buyers that publicly require social code-of-conduct audits from suppliers. It records only contact details the company itself publishes, with the source URL and the date seen, then has a separate head-reviewer agent re-check every record against live and independent public sources and label it Verified, Partly verified, Claim only or Could not confirm, and writes an Excel workbook with one sheet per country plus brand sheets. It can also produce a "new leads only" list against an earlier workbook. Use when someone asks to build, refresh or extend a prospect or lead list of factories, suppliers, exporters, brands or buyers for audit, certification, verification or compliance-consulting services. It never logs in to audit platforms, never buys or scrapes personal data, and never sends outreach itself.
 license: MIT
 ---
 
@@ -62,7 +62,7 @@ standard, combine these query shapes (adapt the language to the country):
 Run the plain queries and the named-source queries side by side. Search
 results are leads to check, not facts.
 
-## 4. Verify each candidate on a page the company controls
+## 4. Check each candidate on a page the company controls
 
 A candidate becomes a record only when all of these hold:
 
@@ -89,18 +89,78 @@ what the company claims, where, and when you saw it.
 
 Collect records as JSON (a list of objects). Field definitions are in
 `references/schema.md`; `examples/sample_leads.json` shows the shape with
-made-up data. Minimum fields:
+made-up data. Leave the verification fields empty: they belong to the head
+reviewer. Minimum fields:
 
 - factories: `kind`, `company`, `country`, `standards`, `claim_evidence`,
   `claim_source_url`, `date_seen`
 - brands: `kind`, `company`, `country`, `requirements`, `claim_source_url`,
   `date_seen`
 
-## 6. Build the workbook
+Then check and merge duplicates before the review:
 
 ```bash
-python3 scripts/salesman.py validate leads.json
-python3 scripts/salesman.py build leads.json -o leads/salesman-leads.xlsx
+python3 scripts/salesman.py validate leads.json --before-review
+python3 scripts/salesman.py dedupe leads.json -o leads/for-review.json
+```
+
+## 6. Head reviewer: check before anything is reported
+
+Nothing reaches the user without a verification label. The agent that found
+the leads does not judge its own work. A separate **head reviewer** does.
+
+**Who.** If you can start a subagent, start one as the head reviewer. Give it
+only the de-duplicated JSON records, this section, `references/guardrails.md`
+and `config/blocked_domains.txt`. Do not give it the finder's reasoning or
+search history. If you cannot start a subagent, do a second, separate pass
+yourself: re-open every source as if you had never seen it, and do not rely on
+anything from the search pass.
+
+**What the reviewer does for each record:**
+
+1. **Claim page.** Re-open `claim_source_url`. Is it live, and does it still
+   say what `claim_evidence` quotes? If not, the record is "Could not confirm".
+2. **Independent evidence.** Look for a public source other than the company's
+   own site:
+   - ISO 9001/14001/45001 and other ISO management systems: search the company
+     on IAF CertSearch (iafcertsearch.org) or the issuing body's public
+     certificate checker. Note certificate status and expiry if shown.
+   - SMETA/Sedex, SLCP, amfori BSCI: these schemes publish no public lists.
+     Acceptable evidence is a brand's published supplier list or an Open
+     Supply Hub facility record that names the scheme. **Never** log in to or
+     search Sedex, the SLCP Gateway or amfori, and never treat a third-party
+     "member list" as evidence.
+   - WRAP, SA8000: the scheme's public certified-facility list if one is
+     published, read without logging in.
+   - Brands: the brand's own current supplier code or sourcing page is the
+     primary source for what the brand requires. Re-open it and confirm it
+     still says so.
+3. **Contacts.** Every phone and email must appear on its
+   `contact_source_url`. Run:
+   `python3 scripts/salesman.py check-contacts leads/for-review.json -o leads/reviewed.json`
+   It reads each cited page once (respecting robots.txt), and sets
+   `contact_check` to `found on page`, `not found` or `not checked`. For
+   `not checked`, open the page yourself and set it by hand.
+4. **Verdict.** Set `verification_status`, `verification_source_url`,
+   `verified_on` and, where needed, `verification_notes`:
+
+| Status | Meaning |
+|---|---|
+| Verified | Claim page is live, an independent public source confirms the standard, and every contact is on its cited page. |
+| Partly verified | Part of the record is confirmed independently; the notes say what is not (for example SMETA on a brand list, SLCP only self-claimed). |
+| Claim only | The company's own claim is live and its contacts check out, but no independent public source exists. This is the normal result for SMETA and SLCP. |
+| Could not confirm | Claim page gone or changed, a contact not on its cited page, or sources conflict. The notes say what failed. |
+
+The reviewer may lower a status, never raise one on the finder's word. When
+in doubt, choose the lower status. The script refuses records without a
+status, refuses "Verified" when the only source is the company's own website
+or a contact was not confirmed, and refuses a platform as verification source.
+
+## 7. Build the workbook
+
+```bash
+python3 scripts/salesman.py validate leads/reviewed.json
+python3 scripts/salesman.py build leads/reviewed.json -o leads/salesman-leads.xlsx
 ```
 
 `validate` stops on errors (missing source, blocked domain, bad date, unknown
@@ -110,22 +170,27 @@ before building. `build` de-duplicates, then writes:
 - one sheet per country for factories (for example `India`, `Indonesia`)
 - one `Brands - <country>` sheet per country that has brand records
 - a `Sources` sheet (every URL used, with the date seen)
-- a `About this file` sheet (scope, date, guardrails, how to use it)
+- an `About this file` sheet (scope, date, counts per verification status,
+  what each status means, guardrails)
 
-## 7. New leads only (repeat runs)
+The verification status sits next to the company name and is colour-coded.
+
+## 8. New leads only (repeat runs)
 
 ```bash
-python3 scripts/salesman.py diff leads.json --previous leads/last-week.xlsx -o leads/new-this-week.xlsx
+python3 scripts/salesman.py diff leads/reviewed.json --previous leads/last-week.xlsx -o leads/new-this-week.xlsx
 ```
 
 Rows match on website domain first, then on company name and country. Only
 records that were not in the previous workbook are written.
 
-## 8. Report and hand over
+## 9. Report and hand over
 
-Report in a few lines: counts per sheet, which sources gave the most, what you
-could not verify, and anything that looked wrong (for example a claim older
-than three years).
+Report in a few lines, starting with the reviewer's counts: how many rows are
+Verified, Partly verified, Claim only and Could not confirm. Then counts per
+sheet, which sources gave the most, and anything that looked wrong (for
+example a claim older than three years). Never describe the list as verified
+as a whole; say what share of it is.
 
 If the user wants to reach out, offer the templates in
 `references/outreach-templates.md` as drafts for them to edit and send one at a
@@ -144,3 +209,4 @@ always the user's decision and action.
 - Bypass logins, paywalls, CAPTCHAs, rate limits or robots.txt.
 - Send outreach, sign anyone up to a mailing list, or submit forms.
 - Claim a factory is certified when it only says so on its own site.
+- Report any lead without the head reviewer's verification label.

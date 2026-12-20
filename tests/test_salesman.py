@@ -24,6 +24,7 @@ def good_factory(**over):
         "claim_evidence": "SMETA audited site.",
         "claim_source_url": "https://www.example.com/c",
         "date_seen": "2026-12-01",
+        "verification_status": "Claim only",
     }
     rec.update(over)
     return rec
@@ -97,6 +98,8 @@ def test_dedupe_merges_same_company():
     assert len(factories) == 1
     assert factories[0]["standards"] == ["SMETA", "SLCP", "amfori BSCI"]
     assert factories[0]["date_seen"] == "2026-12-02"
+    assert factories[0]["verification_status"] == "Claim only"
+    assert "review again" in factories[0]["verification_notes"]
 
 
 def test_build_and_diff(tmp_path):
@@ -136,3 +139,88 @@ def test_robots_offline():
     txt = "User-agent: *\nDisallow: /private/\n"
     assert salesman.robots_allowed("https://example.com/contact", robots_txt=txt)
     assert not salesman.robots_allowed("https://example.com/private/list", robots_txt=txt)
+
+
+# --- head reviewer rules ---------------------------------------------------
+
+def test_status_is_required():
+    rec = good_factory()
+    del rec["verification_status"]
+    assert any("verification_status" in e for e in errors_of(rec))
+
+
+def test_unknown_status_is_refused():
+    assert any("must be one of" in e for e in errors_of(good_factory(verification_status="Looks fine")))
+
+
+def test_verified_needs_independent_source():
+    rec = good_factory(verification_status="Verified", website="https://www.example.com",
+                       verification_source_url="https://www.example.com/certs", verified_on="2026-12-02")
+    assert any("other than the company's own website" in e for e in errors_of(rec))
+
+
+def test_verified_needs_contacts_found():
+    rec = good_factory(verification_status="Verified", verification_source_url="https://opensupplyhub.org/f/X",
+                       verified_on="2026-12-02", emails=["a@example.com"],
+                       contact_source_url="https://example.com/c", contact_check="not checked")
+    assert any("contact_check" in e for e in errors_of(rec))
+
+
+def test_verified_ok_when_rules_met():
+    rec = good_factory(verification_status="Verified", website="https://www.example.com",
+                       verification_source_url="https://opensupplyhub.org/f/X", verified_on="2026-12-02",
+                       emails=["a@example.com"], contact_source_url="https://example.com/c",
+                       contact_check="found on page")
+    assert errors_of(rec) == []
+
+
+def test_missing_contact_blocks_claim_only():
+    rec = good_factory(emails=["a@example.com"], contact_source_url="https://example.com/c",
+                       contact_check="not found")
+    assert any("not found on its cited page" in e for e in errors_of(rec))
+
+
+def test_could_not_confirm_needs_notes():
+    assert any("verification_notes" in e for e in errors_of(good_factory(verification_status="Could not confirm")))
+
+
+def test_verification_source_cannot_be_a_platform():
+    rec = good_factory(verification_status="Partly verified", verification_notes="x",
+                       verification_source_url="https://www.sedex.com/x", verified_on="2026-12-02")
+    assert any("blocked domain" in e for e in errors_of(rec))
+
+
+def test_contact_found_matching():
+    html = ('<p>Call +00 (0) 1234-5678 or write to info [at] example.com</p>'
+            '<a href="mailto:Sales@Example.com">mail</a>')
+    text = salesman.page_text(html)
+    found = salesman.contact_found(text, ["+00 012345678"], ["info@example.com", "sales@example.com", "x@example.com"])
+    assert found == {"info@example.com": True, "sales@example.com": True,
+                     "x@example.com": False, "+00 012345678": True}
+
+
+def test_check_contacts_offline():
+    recs = [
+        good_factory(company="A", emails=["a@example.com"], contact_source_url="https://example.com/a"),
+        good_factory(company="B", emails=["b@example.com"], contact_source_url="https://example.com/b"),
+        good_factory(company="C", emails=["c@example.com"], contact_source_url="https://example.com/c"),
+    ]
+    pages = {"https://example.com/a": "<p>a@example.com</p>", "https://example.com/b": "<p>nothing</p>"}
+    log = salesman.check_contacts(recs, sleep=0, fetcher=lambda u: pages[u],
+                                  robots=lambda u: not u.endswith("/c"))
+    assert [r["contact_check"] for r in recs] == ["found on page", "not found", "not checked"]
+    assert any("robots.txt disallows" in line for line in log)
+
+
+def test_before_review_skips_status_rule():
+    rec = good_factory()
+    del rec["verification_status"]
+    errors, _ = salesman.validate_record(rec, BLOCKED, TODAY, require_review=False)
+    assert errors == []
+
+
+def test_cli_dedupe(tmp_path):
+    out = tmp_path / "r.json"
+    assert salesman.main(["dedupe", str(SAMPLE), "-o", str(out)]) == 0
+    records, _ = salesman.load_records(out)
+    assert len(records) == 3

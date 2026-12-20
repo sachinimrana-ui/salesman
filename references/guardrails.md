@@ -51,7 +51,16 @@ which part you left out and why.
   shows it. Otherwise use "claims" in notes.
 - SMETA and SLCP are not certifications. Do not describe them as such.
 
-## 6. No outreach by the agent
+## 6. Nothing unchecked reaches the user
+
+- A separate head reviewer re-checks every record before the workbook is
+  built (SKILL.md section 6). The finder does not grade its own work.
+- Every row carries a verification status. "Verified" needs an independent
+  public source and confirmed contacts.
+- Verification never uses audit platforms or logins. If the only way to
+  confirm a claim is a platform, the status is "Claim only".
+
+## 7. No outreach by the agent
 
 - Do not send emails, messages, WhatsApp texts, LinkedIn requests, or web-form
   enquiries. Do not schedule them.
@@ -59,7 +68,7 @@ which part you left out and why.
 - Offer drafts from `references/outreach-templates.md`; the user edits and
   sends each one personally.
 
-## 7. Data protection
+## 8. Data protection
 
 Contact details of named people are personal data in most countries (for
 example India's Digital Personal Data Protection Act 2023, the EU and UK
@@ -68,7 +77,7 @@ is responsible for having a lawful basis to contact people and for honouring
 opt-out requests. Keep the sheet to what is needed, delete rows when asked,
 and do not publish or share lead files. This is a reminder, not legal advice.
 
-## 8. Keep lead data out of shared places
+## 9. Keep lead data out of shared places
 
 Lead workbooks and JSON files are the user's working data. Do not commit them
 to a repository, paste them into public issues, or upload them anywhere the

@@ -1,8 +1,18 @@
 {
   "scope": {
-    "countries": ["Examplestan", "Samplonia"],
-    "standards": ["SMETA", "SLCP", "amfori BSCI"],
-    "sectors": ["apparel", "footwear"],
+    "countries": [
+      "Examplestan",
+      "Samplonia"
+    ],
+    "standards": [
+      "SMETA",
+      "SLCP",
+      "amfori BSCI"
+    ],
+    "sectors": [
+      "apparel",
+      "footwear"
+    ],
     "note": "Every name, number and address in this file is made up. The domains are reserved example domains."
   },
   "records": [
@@ -12,28 +22,44 @@
       "country": "Examplestan",
       "city": "Sample City",
       "sector": "apparel",
-      "standards": ["Sedex", "SLCP"],
+      "standards": [
+        "Sedex",
+        "SLCP"
+      ],
       "claim_evidence": "Our facility is SMETA 4-pillar audited and completed SLCP verification.",
       "claim_source_url": "https://www.example.com/compliance",
       "cert_or_audit_date": "2026-03",
       "contact_person": "A. Placeholder",
       "contact_role": "Compliance Manager",
-      "phones": ["+00 0000 000001"],
-      "emails": ["compliance@example.com"],
+      "phones": [
+        "+00 0000 000001"
+      ],
+      "emails": [
+        "compliance@example.com"
+      ],
       "website": "https://www.example.com",
       "contact_source_url": "https://www.example.com/contact",
-      "date_seen": "2026-12-01"
+      "date_seen": "2026-12-01",
+      "contact_check": "found on page",
+      "verification_status": "Partly verified",
+      "verification_source_url": "https://www.example.org/supplier-list",
+      "verified_on": "2026-12-03",
+      "verification_notes": "Brand supplier list names the factory with SMETA. SLCP is stated only on the company's own site."
     },
     {
       "kind": "factory",
       "company": "Example Garments Private Limited",
       "country": "Examplestan",
-      "standards": ["amfori BSCI"],
+      "standards": [
+        "amfori BSCI"
+      ],
       "claim_evidence": "Member factory under amfori BSCI monitoring.",
       "claim_source_url": "https://www.example.com/about",
       "website": "https://example.com",
       "date_seen": "2026-12-02",
-      "notes": "Same company as the row above, found from a second page."
+      "notes": "Same company as the row above, found from a second page.",
+      "verification_status": "Claim only",
+      "verified_on": "2026-12-03"
     },
     {
       "kind": "factory",
@@ -41,14 +67,21 @@
       "country": "Samplonia",
       "city": "Demo Town",
       "sector": "footwear",
-      "standards": ["SLCP"],
+      "standards": [
+        "SLCP"
+      ],
       "claim_evidence": "We share our verified SLCP assessment with customers.",
       "claim_source_url": "https://www.example.net/sustainability",
-      "emails": ["footwear.desk@example.net"],
+      "emails": [
+        "footwear.desk@example.net"
+      ],
       "contact_source_url": "https://www.example.net/contact",
       "website": "https://www.example.net",
       "date_seen": "2026-12-01",
-      "notes": "Published by company as its contact."
+      "notes": "Published by company as its contact.",
+      "contact_check": "found on page",
+      "verification_status": "Claim only",
+      "verified_on": "2026-12-03"
     },
     {
       "kind": "brand",
@@ -56,10 +89,17 @@
       "country": "Examplestan",
       "sector": "apparel",
       "requirements": "Tier 1 suppliers need a SMETA 4-pillar or amfori BSCI audit every 12 to 24 months.",
-      "standards": ["SMETA", "amfori BSCI"],
+      "standards": [
+        "SMETA",
+        "amfori BSCI"
+      ],
       "claim_source_url": "https://www.example.org/supplier-code",
       "contact_page": "https://www.example.org/suppliers/contact",
-      "date_seen": "2026-12-01"
+      "date_seen": "2026-12-01",
+      "verification_status": "Verified",
+      "verification_source_url": "https://www.example.org/supplier-code",
+      "verified_on": "2026-12-03",
+      "verification_notes": "Brand's own current supplier code, re-opened by the reviewer."
     }
   ]
 }

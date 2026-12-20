@@ -28,6 +28,11 @@ one company.
 | `contact_source_url` | URL | if phones or emails are given | Page where the contact details were published. |
 | `date_seen` | `YYYY-MM-DD` | yes | Date you read the source. |
 | `notes` | text | no | Anything a reader should know: doubts, old claims, "published by company as contact". |
+| `contact_check` | `found on page`, `not found`, `not checked` | if phones or emails are given | Whether every phone and email appears on `contact_source_url`. Set by `check-contacts` or the reviewer. |
+| `verification_status` | `Verified`, `Partly verified`, `Claim only`, `Could not confirm` | yes | The head reviewer's verdict. See SKILL.md section 6. |
+| `verification_source_url` | URL | for Verified and Partly verified | The independent source the reviewer checked (for example IAF CertSearch, a brand supplier list, Open Supply Hub). For Verified it must not be the company's own site. |
+| `verified_on` | `YYYY-MM-DD` | for Verified and Partly verified | Date of the review. |
+| `verification_notes` | text | for Partly verified and Could not confirm | What could not be confirmed, and why. |
 
 ## Example
 

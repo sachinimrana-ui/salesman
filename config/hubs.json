@@ -1,0 +1,70 @@
+{
+  "note": "Industrial hubs and search terms for the 'queries' command. Local-language terms were written by an AI and need checking by a native speaker. Corrections and new hubs are welcome.",
+  "hubs": [
+    {
+      "name": "Tiruppur",
+      "local_name": "திருப்பூர்",
+      "country": "India",
+      "region": "Tamil Nadu",
+      "language": "Tamil",
+      "sectors": ["knitwear", "garment"],
+      "local_terms": ["பின்னலாடை நிறுவனம்", "ஆடை உற்பத்தியாளர்"]
+    },
+    {
+      "name": "Surat",
+      "local_name": "સુરત",
+      "country": "India",
+      "region": "Gujarat",
+      "language": "Gujarati",
+      "sectors": ["textile", "synthetic fabric", "dyeing and printing"],
+      "local_terms": ["કાપડ ઉત્પાદક", "કાપડ મિલ"]
+    },
+    {
+      "name": "Noida",
+      "local_name": "नोएडा",
+      "country": "India",
+      "region": "Uttar Pradesh",
+      "language": "Hindi",
+      "sectors": ["garment", "apparel export"],
+      "local_terms": ["वस्त्र निर्माता", "परिधान निर्यातक"]
+    },
+    {
+      "name": "Agra",
+      "local_name": "आगरा",
+      "country": "India",
+      "region": "Uttar Pradesh",
+      "language": "Hindi",
+      "sectors": ["footwear", "leather"],
+      "local_terms": ["जूता निर्माता", "चमड़ा उद्योग"]
+    },
+    {
+      "name": "Dhaka",
+      "local_name": "ঢাকা",
+      "country": "Bangladesh",
+      "region": "Dhaka Division",
+      "language": "Bengali",
+      "sectors": ["garment", "knitwear", "RMG"],
+      "local_terms": ["পোশাক কারখানা", "তৈরি পোশাক"]
+    },
+    {
+      "name": "Jakarta",
+      "local_name": "Jakarta",
+      "country": "Indonesia",
+      "region": "Jakarta and West Java",
+      "language": "Bahasa Indonesia",
+      "sectors": ["garment", "footwear"],
+      "local_terms": ["pabrik garmen", "produsen pakaian", "pabrik sepatu"],
+      "local_audit_terms": ["audit sosial pabrik", "audit kepatuhan sosial pabrik garmen"]
+    },
+    {
+      "name": "Bandung",
+      "local_name": "Bandung",
+      "country": "Indonesia",
+      "region": "West Java",
+      "language": "Bahasa Indonesia",
+      "sectors": ["textile", "garment"],
+      "local_terms": ["pabrik tekstil", "pabrik garmen"],
+      "local_audit_terms": ["audit sosial pabrik tekstil"]
+    }
+  ]
+}

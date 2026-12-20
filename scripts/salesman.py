@@ -100,8 +100,23 @@ TEXT_FIELDS = (
     "claim_source_url", "cert_or_audit_date", "contact_person", "contact_role", "website", "contact_page",
     "contact_source_url", "date_seen", "notes", "contact_check", "verification_status",
     "verification_source_url", "verified_on", "verification_notes",
+    "cert_expiry", "cert_expiry_source_url", "brand_link_source_url",
 )
-LIST_FIELDS = ("standards", "phones", "emails")
+LIST_FIELDS = ("standards", "phones", "emails", "supplies_brands")
+URL_FIELDS = ("claim_source_url", "contact_source_url", "website", "contact_page", "verification_source_url",
+              "cert_expiry_source_url", "brand_link_source_url")
+
+# Follow-up columns are for the user. build --keep-followups carries them into a rebuilt workbook.
+FOLLOWUP_COLUMNS = [
+    ("_fu_owner", "Owner"),
+    ("_fu_status", "Status"),
+    ("_fu_last", "Last contact"),
+    ("_fu_next_step", "Next step"),
+    ("_fu_next_date", "Next follow-up"),
+]
+FOLLOWUP_STATUSES = ("Not contacted", "Contacted", "Replied", "Meeting booked", "Quoted", "Won", "Lost",
+                     "Do not contact")
+HOT_FROM_DAYS, HOT_TO_DAYS = 90, 183  # "hot" = certificate expires in about 3 to 6 months
 FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 
@@ -119,6 +134,10 @@ FACTORY_COLUMNS = [
     ("standards", "Standards claimed"),
     ("cert_or_audit_date", "Date published by company"),
     ("_age_flag", "Claim age"),
+    ("cert_expiry", "Certificate expiry"),
+    ("_expiry_flag", "Expiry priority"),
+    ("supplies_brands", "Supplies brands (published)"),
+    ("_brand_links", "What those brands require"),
     ("contact_person", "Contact person (as published)"),
     ("contact_role", "Role"),
     ("phones", "Phone(s)"),
@@ -133,6 +152,7 @@ FACTORY_COLUMNS = [
     ("verification_notes", "Reviewer notes"),
     ("date_seen", "Date seen"),
     ("notes", "Notes"),
+    *FOLLOWUP_COLUMNS,
 ]
 
 BRAND_COLUMNS = [
@@ -142,6 +162,7 @@ BRAND_COLUMNS = [
     ("sector", "Sector"),
     ("requirements", "What they require of suppliers"),
     ("standards", "Schemes named"),
+    ("_linked_factories", "Factories here that list them"),
     ("contact_page", "Supplier / sourcing contact page"),
     ("phones", "Phone(s)"),
     ("emails", "Email(s)"),
@@ -153,6 +174,7 @@ BRAND_COLUMNS = [
     ("verification_notes", "Reviewer notes"),
     ("date_seen", "Date seen"),
     ("notes", "Notes"),
+    *FOLLOWUP_COLUMNS,
 ]
 
 
@@ -227,7 +249,7 @@ def canonical_standard(name: str) -> str | None:
 def normalise(rec: dict) -> dict:
     r = {k: (v.strip() if isinstance(v, str) else v) for k, v in rec.items()}
     r["kind"] = str(r.get("kind", "")).lower()
-    for key in ("phones", "emails"):
+    for key in ("phones", "emails", "supplies_brands"):
         r[key] = as_list(r.get(key))
     r["emails"] = [e.lower() for e in r["emails"]]
     stds = []
@@ -327,7 +349,7 @@ def validate_record(rec: dict, blocked: set[str], today: dt.date | None = None,
     if words > MAX_EVIDENCE_WORDS:
         errors.append(f"claim_evidence is {words} words; keep quotes to {MAX_EVIDENCE_WORDS} or fewer")
 
-    for f in ("claim_source_url", "contact_source_url", "website", "contact_page", "verification_source_url"):
+    for f in URL_FIELDS:
         v = r.get(f)
         if not v:
             continue
@@ -371,6 +393,21 @@ def validate_record(rec: dict, blocked: set[str], today: dt.date | None = None,
             elif is_stale(d, today):
                 warnings.append(f"cert_or_audit_date is more than {STALE_AFTER_YEARS} years old; "
                                 "the claim may be out of date")
+
+    if r.get("cert_expiry"):
+        try:
+            exp = dt.date.fromisoformat(r["cert_expiry"])
+        except ValueError:
+            errors.append("cert_expiry must be a real date as YYYY-MM-DD")
+        else:
+            if not r.get("cert_expiry_source_url"):
+                errors.append("cert_expiry needs 'cert_expiry_source_url' (the public register or certificate page)")
+            if exp < today:
+                warnings.append("certificate expired on " + r["cert_expiry"])
+    if r["supplies_brands"] and not r.get("brand_link_source_url"):
+        errors.append("supplies_brands needs 'brand_link_source_url' (a brand supplier list or Open Supply Hub page)")
+    if r["supplies_brands"] and r["kind"] != "factory":
+        errors.append("supplies_brands is for factory records")
 
     if require_review:
         errors += verification_errors(r, warnings, today)
@@ -556,6 +593,155 @@ def attach_notes(rows: list[dict], notes: dict[str, str]) -> list[dict]:
 
 
 # --------------------------------------------------------------------------
+# Hub query packs
+
+HUBS_FILE = ROOT / "config" / "hubs.json"
+
+
+def load_hubs(path: Path = HUBS_FILE) -> list[dict]:
+    data = read_json(path)
+    if not isinstance(data, dict) or not isinstance(data.get("hubs"), list):
+        raise InputError(f"{path}: expected an object with a 'hubs' list")
+    return data["hubs"]
+
+
+def hub_queries(name: str, standards: list[str], hubs: list[dict] | None = None) -> list[str]:
+    """Search queries for one hub: English first, then the local language."""
+    hubs = load_hubs() if hubs is None else hubs
+    hub = next((h for h in hubs if fold(h["name"]) == fold(name)), None)
+    if hub is None:
+        raise InputError(f"unknown hub '{name}'; run 'queries' without --hub to list them")
+    out = []
+    for std in standards:
+        for sector in hub["sectors"]:
+            out.append(f'"{std}" {sector} manufacturer {hub["name"]}')
+            out.append(f'"{std}" {sector} factory {hub["name"]} {hub["country"]} certifications')
+    for std in standards:
+        for term in hub.get("local_terms", []):
+            out.append(f'"{std}" {term} {hub.get("local_name", hub["name"])}')
+    for term in hub.get("local_audit_terms", []):
+        out.append(f'{term} {hub.get("local_name", hub["name"])}')
+    return list(dict.fromkeys(out))
+
+
+# --------------------------------------------------------------------------
+# Sales helpers
+
+def expiry_flag(r: dict, today: dt.date | None = None) -> str:
+    """Priority from a published certificate expiry date."""
+    if not r.get("cert_expiry") or not r.get("cert_expiry_source_url"):
+        return ""
+    try:
+        days = (dt.date.fromisoformat(r["cert_expiry"]) - (today or dt.date.today())).days
+    except ValueError:
+        return ""
+    if days < 0:
+        return "Expired: check status"
+    if days < HOT_FROM_DAYS:
+        return "Soon: under 3 months"
+    if days <= HOT_TO_DAYS:
+        return "Hot: 3 to 6 months"
+    return ""
+
+
+def link_context(records: list[dict]) -> dict:
+    """Index brands and which factories in the same file list them."""
+    brands = {fold(r["company"]): r for r in records if r["kind"] == "brand"}
+    factories_by_brand: dict[str, list[str]] = {}
+    for r in records:
+        if r["kind"] == "factory":
+            for b in r.get("supplies_brands") or []:
+                factories_by_brand.setdefault(fold(b), []).append(r["company"])
+    return {"brands": brands, "factories_by_brand": factories_by_brand}
+
+
+def brand_links(r: dict, ctx: dict) -> str:
+    parts = []
+    for b in r.get("supplies_brands") or []:
+        brand = ctx["brands"].get(fold(b))
+        if brand:
+            need = "; ".join(brand.get("standards") or []) or brand.get("requirements", "")
+            parts.append(f"{b}: {need}")
+    return " | ".join(parts)
+
+
+def read_followups(path: str | Path) -> dict[str, dict[str, object]]:
+    """Follow-up columns from an earlier workbook, keyed by company, country and kind."""
+    from openpyxl import load_workbook
+
+    if not Path(path).exists():
+        raise InputError(f"{path}: workbook to keep follow-ups from not found")
+    labels = [label for _, label in FOLLOWUP_COLUMNS]
+    out: dict[str, dict[str, object]] = {}
+    for kind, row in iter_lead_rows(load_workbook(path, read_only=True)):
+        kept = {k: row.get(k) for k in labels if row.get(k) not in (None, "")}
+        if kept:
+            out[name_key(lead_from_row(kind, row))] = kept
+    return out
+
+
+def iter_lead_rows(wb):
+    """Yield (kind, {header: value}) for every lead row in a salesman workbook."""
+    for ws in wb.worksheets:
+        rows = ws.iter_rows(values_only=True)
+        header = next(rows, None)
+        if not header:
+            continue
+        if "Brand / buyer" in header:
+            kind = "brand"
+        elif "Company" in header and "Standards claimed" in header:
+            kind = "factory"
+        else:
+            continue
+        for values in rows:
+            row = dict(zip(header, values))
+            row["_sheet"] = ws.title
+            if row.get("Brand / buyer" if kind == "brand" else "Company"):
+                yield kind, row
+
+
+def lead_from_row(kind: str, row: dict) -> dict:
+    return {
+        "kind": kind,
+        "company": str(row.get("Brand / buyer" if kind == "brand" else "Company")),
+        "country": str(row.get("Sourcing country" if kind == "brand" else "Country")
+                       or row["_sheet"].removeprefix("Brands - ")),
+        "website": str(row["Website"]) if row.get("Website") else None,
+    }
+
+
+def csv_safe(value) -> str:
+    text = "" if value is None else str(value)
+    return "'" + text if text.startswith(FORMULA_PREFIXES) else text
+
+
+def export_csv(workbook: str | Path, out: str | Path, include_do_not_contact: bool = False) -> tuple[int, int]:
+    """Write every lead row of a workbook to one CSV for a CRM. Returns (written, skipped)."""
+    import csv
+    from openpyxl import load_workbook
+
+    if not Path(workbook).exists():
+        raise InputError(f"{workbook}: workbook not found")
+    rows, headers = [], ["Type", "Sheet"]
+    skipped = 0
+    for kind, row in iter_lead_rows(load_workbook(workbook, read_only=True)):
+        if not include_do_not_contact and str(row.get("Status") or "").strip().casefold() == "do not contact":
+            skipped += 1
+            continue
+        for h in row:
+            if h and not h.startswith("_") and h not in headers:
+                headers.append(h)
+        rows.append({"Type": kind, "Sheet": row["_sheet"], **row})
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "w", newline="", encoding="utf-8-sig") as fh:
+        w = csv.writer(fh)
+        w.writerow(headers)
+        for row in rows:
+            w.writerow([csv_safe(row.get(h)) for h in headers])
+    return len(rows), skipped
+
+
+# --------------------------------------------------------------------------
 # Workbook
 
 def sheet_title(name: str, used: set[str]) -> str:
@@ -586,12 +772,33 @@ def set_text(cell, value) -> None:
             cell.quotePrefix = True
 
 
-def write_workbook(records: list[dict], out: str | Path, scope: dict | None = None, title_note: str = "") -> dict[str, int]:
+def write_workbook(records: list[dict], out: str | Path, scope: dict | None = None, title_note: str = "",
+                   followups: dict[str, dict[str, object]] | None = None,
+                   today: dt.date | None = None) -> dict[str, int]:
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
+    from openpyxl.worksheet.datavalidation import DataValidation
 
     scope = scope or {}
+    followups = followups or {}
+    today = today or dt.date.today()
+    ctx = link_context(records)
+    labels = dict(FOLLOWUP_COLUMNS)
+
+    def derived(key: str, r: dict):
+        if key == "_age_flag":
+            return age_flag(r, today)
+        if key == "_expiry_flag":
+            return expiry_flag(r, today)
+        if key == "_brand_links":
+            return brand_links(r, ctx)
+        if key == "_linked_factories":
+            return "; ".join(ctx["factories_by_brand"].get(fold(r["company"]), []))
+        if key.startswith("_fu_"):
+            return followups.get(name_key(r), {}).get(labels[key], "")
+        return r.get(key)
+
     wb = Workbook()
     about = wb.active
     about.title = "About this file"
@@ -627,8 +834,7 @@ def write_workbook(records: list[dict], out: str | Path, scope: dict | None = No
             c.alignment = Alignment(wrap_text=True, vertical="top")
         for i, r in enumerate(rows, start=2):
             for j, (key, _) in enumerate(cols, start=1):
-                value = age_flag(r) if key == "_age_flag" else r.get(key)
-                set_text(ws.cell(row=i, column=j), cell_value(value))
+                set_text(ws.cell(row=i, column=j), cell_value(derived(key, r)))
         for i, (key, _) in enumerate(cols, start=1):
             width = 45 if key in ("claim_evidence", "requirements", "notes") else 24
             ws.column_dimensions[get_column_letter(i)].width = width
@@ -644,6 +850,11 @@ def write_workbook(records: list[dict], out: str | Path, scope: dict | None = No
                 if isinstance(c.value, str) and is_url(c.value):
                     c.hyperlink = c.value
                     c.font = Font(color="0563C1", underline="single")
+        status_col = [k for k, _ in cols].index("_fu_status") + 1
+        dv = DataValidation(type="list", formula1='"' + ",".join(FOLLOWUP_STATUSES) + '"', allow_blank=True)
+        letter = get_column_letter(status_col)
+        dv.add(f"{letter}2:{letter}{len(rows) + 500}")
+        ws.add_data_validation(dv)
         ws.freeze_panes = "B2"
         ws.auto_filter.ref = ws.dimensions
         counts[name] = len(rows)
@@ -661,6 +872,8 @@ def write_workbook(records: list[dict], out: str | Path, scope: dict | None = No
             ("contact_page", "supplier contact page", "date_seen"),
             ("website", "company website", "date_seen"),
             ("verification_source_url", "head reviewer's check", "verified_on"),
+            ("cert_expiry_source_url", "certificate expiry", "date_seen"),
+            ("brand_link_source_url", "brand link", "date_seen"),
         ):
             u = r.get(key)
             if u and (u, use, r["company"]) not in seen:
@@ -699,6 +912,13 @@ def write_workbook(records: list[dict], out: str | Path, scope: dict | None = No
         ("Outreach", "Contact companies one at a time, personally. Do not bulk-mail. "
                      "Follow the direct-marketing and data-protection rules that apply to you and to them."),
         ("Sharing", "This file holds personal data. Do not publish it or commit it to a repository."),
+        ("", ""),
+        ("Expiry priority", "From a certificate expiry date on a public register: Hot = expires in 3 to 6 months, "
+                            "the usual window to book the next audit."),
+        ("Brand links", "Brands a factory supplies, from a brand's published supplier list or Open Supply Hub, "
+                        "and what those brands require, when the brand is in this file."),
+        ("Follow-up columns", "Owner, Status, Last contact, Next step and Next follow-up are yours to fill in. "
+                              "Rebuild with --keep-followups to carry them into a new workbook."),
     ]
     for i, (k, v) in enumerate(lines, start=1):
         set_text(about.cell(row=i, column=1), k)
@@ -720,34 +940,9 @@ def read_previous_keys(path: str | Path) -> set[str]:
 
     if not Path(path).exists():
         raise InputError(f"{path}: previous workbook not found")
-    wb = load_workbook(path, read_only=True)
     keys: set[str] = set()
-    for ws in wb.worksheets:
-        rows = ws.iter_rows(values_only=True)
-        header = next(rows, None)
-        if not header:
-            continue
-        col = {h: i for i, h in enumerate(header)}
-        if "Brand / buyer" in col:
-            kind, name_col = "brand", col["Brand / buyer"]
-            country_col = col.get("Sourcing country")
-        elif "Company" in col and "Standards claimed" in col:
-            kind, name_col = "factory", col["Company"]
-            country_col = col.get("Country")
-        else:
-            continue  # About and Sources sheets
-        fallback_country = ws.title.removeprefix("Brands - ")
-        web_col = col.get("Website")
-        for row in rows:
-            if not row[name_col]:
-                continue
-            rec = {
-                "kind": kind,
-                "company": str(row[name_col]),
-                "country": str(row[country_col]) if country_col is not None and row[country_col] else fallback_country,
-                "website": str(row[web_col]) if web_col is not None and row[web_col] else None,
-            }
-            keys |= record_keys(rec)
+    for kind, row in iter_lead_rows(load_workbook(path, read_only=True)):
+        keys |= record_keys(lead_from_row(kind, row))
     return keys
 
 
@@ -976,12 +1171,24 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("records")
     b.add_argument("-o", "--out", required=True)
     b.add_argument("--finder-notes", help="finder notes from dedupe, added back to the Notes column")
+    b.add_argument("--keep-followups", help="earlier workbook whose Owner, Status and follow-up columns to keep")
 
     d = sub.add_parser("diff", help="write only records not in an earlier workbook")
     d.add_argument("records")
     d.add_argument("--previous", required=True)
     d.add_argument("-o", "--out", required=True)
     d.add_argument("--finder-notes", help="finder notes from dedupe, added back to the Notes column")
+    d.add_argument("--keep-followups", help="earlier workbook whose Owner, Status and follow-up columns to keep")
+
+    e = sub.add_parser("export-csv", help="write a workbook's leads to one CSV for your CRM")
+    e.add_argument("workbook")
+    e.add_argument("-o", "--out", required=True)
+    e.add_argument("--include-do-not-contact", action="store_true",
+                   help="also write rows whose Status is 'Do not contact' (left out by default)")
+
+    q = sub.add_parser("queries", help="print search queries for an industrial hub, in English and the local language")
+    q.add_argument("--hub", help="hub name, for example Tiruppur; leave out to list hubs")
+    q.add_argument("--standards", default="SMETA,SLCP,amfori BSCI")
 
     c = sub.add_parser("check-contacts", help="check each contact appears on its cited page")
     c.add_argument("records")
@@ -1020,6 +1227,21 @@ def _run(args) -> int:
             return 2
         print("allowed" if ok else "disallowed")
         return 0 if ok else 1
+
+    if args.cmd == "export-csv":
+        written, skipped = export_csv(args.workbook, args.out, args.include_do_not_contact)
+        print(f"wrote {args.out} ({written} row(s); {skipped} 'Do not contact' row(s) left out)")
+        return 0
+
+    if args.cmd == "queries":
+        hubs = load_hubs()
+        if not args.hub:
+            for h in hubs:
+                print(f"{h['name']} ({h['country']}): {', '.join(h['sectors'])}")
+            return 0
+        for line in hub_queries(args.hub, [x.strip() for x in args.standards.split(",") if x.strip()], hubs):
+            print(line)
+        return 0
 
     if args.cmd == "check-contacts":
         data = read_json(args.records)
@@ -1068,10 +1290,11 @@ def _run(args) -> int:
         _print_findings(merged_errors, [])
         print("Merged duplicates break the rules above; review them again. Nothing written.", file=sys.stderr)
         return 1
+    followups = read_followups(args.keep_followups) if args.keep_followups else {}
     if args.cmd == "build":
-        counts = write_workbook(rows, args.out, scope)
+        counts = write_workbook(rows, args.out, scope, followups=followups)
     else:
-        counts = write_workbook(rows, args.out, scope,
+        counts = write_workbook(rows, args.out, scope, followups=followups,
                                 title_note=f"New records only, compared with {Path(args.previous).name}")
     for name, n in counts.items():
         print(f"{name}: {n}")

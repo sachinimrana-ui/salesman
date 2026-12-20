@@ -66,12 +66,13 @@ A few columns from the example, all made up:
 | Sheet | Company | Verification status | Standards | Email | Verified against |
 |---|---|---|---|---|---|
 | Examplestan | Example Garments Pvt Ltd | Claim only | SMETA; SLCP; amfori BSCI | compliance@example.com | example.org/supplier-list |
+| Examplestan | Sample Weaving Mills | Verified | ISO 9001 (expiry marked Hot) | (phone only) | example.org/certificate-register |
 | Samplonia | Sample Footwear Works | Claim only | SLCP | footwear.desk@example.net | |
 | Brands - Examplestan | Placeholder Apparel Brand | Verified | SMETA; amfori BSCI | (supplier contact page) | example.org/supplier-code |
 
 Every row also has the claim quote, the claim and contact source pages, the
-date seen, a "Claim age" flag for published dates older than 2 years, and the
-reviewer's notes. The first row was merged from two records with different
+date seen, a "Claim age" flag for published dates older than 2 years, the
+expiry priority, brand links, the reviewer's notes and your follow-up columns. The first row was merged from two records with different
 verdicts, so it shows the weaker one and the note "review again".
 
 ## Install as a skill
@@ -116,6 +117,21 @@ python3 scripts/salesman.py robots https://www.example.com/contact
 ```
 
 Every command creates the `leads/` folder if it does not exist yet.
+
+## Sales features
+
+- **Expiry priority:** where a public register shows a certificate's expiry,
+  rows expiring in 3 to 6 months are marked **Hot**.
+- **Brand links:** factories that brands publicly list as suppliers show what
+  those brands require, and brand rows show which factories list them.
+- **Hub query packs:** `salesman.py queries --hub Tiruppur` prints ready-made
+  searches in English and the local language, for Tiruppur, Surat, Noida, Agra,
+  Dhaka, Jakarta and Bandung (`config/hubs.json`, corrections welcome).
+- **Follow-up columns:** Owner, Status (drop-down), Last contact, Next step and
+  Next follow-up on every lead sheet, kept across rebuilds with
+  `--keep-followups`.
+- **CRM export:** `salesman.py export-csv` writes one CSV for your CRM and
+  leaves out rows marked "Do not contact".
 
 ## How leads are checked
 

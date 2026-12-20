@@ -5,6 +5,7 @@ leads/
 *.csv
 *.json
 !examples/sample_leads.json
+!config/*.json
 
 # Python
 __pycache__/

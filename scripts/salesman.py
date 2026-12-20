@@ -104,7 +104,7 @@ SHARED_HOSTS = {
     "made-in-china.com", "globalsources.com", "indotrading.com", "justdial.com", "sites.google.com",
     "wixsite.com", "blogspot.com", "wordpress.com", "business.site", "linktr.ee",
 }
-RESERVED_SHEETS = {"about this file", "sources", "call list"}
+RESERVED_SHEETS = {"about this file", "sources", "call list", "trips"}
 TEXT_FIELDS = (
     "kind", "company", "country", "city", "state", "sector", "requirements", "claim_evidence",
     "claim_source_url", "cert_or_audit_date", "contact_person", "contact_role", "website", "contact_page",
@@ -113,11 +113,13 @@ TEXT_FIELDS = (
     "cert_expiry", "cert_expiry_source_url", "listed_by_buyers_source_url", "buyer_type",
     "trigger_type", "trigger_detail", "trigger_source_url", "trigger_date",
     "worker_count", "product_type", "email_check",
+    "iso_certification_body", "iso_certification_body_source_url",
 )
 EMAIL_CHECKS = ("mail server found", "no mail server found", "domain not found", "free-mail provider", "not checked")
 LIST_FIELDS = ("standards", "phones", "emails", "listed_by_buyers")
 URL_FIELDS = ("claim_source_url", "contact_source_url", "website", "contact_page", "verification_source_url",
-              "cert_expiry_source_url", "listed_by_buyers_source_url", "trigger_source_url")
+              "cert_expiry_source_url", "listed_by_buyers_source_url", "trigger_source_url",
+              "iso_certification_body_source_url")
 # Older field names still accepted.
 FIELD_ALIASES = {"supplies_brands": "listed_by_buyers", "brand_link_source_url": "listed_by_buyers_source_url"}
 BUYER_TYPES = ("brand", "retailer", "buying house", "sourcing office")
@@ -143,6 +145,10 @@ FOLLOWUP_STATUSES = ("Not contacted", "Pitched", "Contacted", "Replied", "Meetin
 # weekly new-leads file never show them again.
 IN_PIPELINE = {"pitched", "contacted", "replied", "meeting booked", "quoted", "won", "do not contact"}
 CALL_LIST_SIZE = 10
+TRIP_POOL_SIZE = 30  # the best leads grouped into travel clusters on the Trips sheet
+# Follow-up drafts stop once the lead has answered, decided or opted out.
+FOLLOWUPS_STOP = {"replied", "meeting booked", "quoted", "won", "lost", "do not contact"}
+CHECKLISTS_FILE = ROOT / "config" / "checklists.json"
 HOT_FROM_DAYS, HOT_TO_DAYS = 90, 183  # "hot" = certificate expires in about 3 to 6 months
 
 # Lead score, 0 to 100. Could not confirm always scores 0.
@@ -167,6 +173,8 @@ FACTORY_COLUMNS = [
     ("_change", "Change since last workbook"),
     ("_trigger", "Buying trigger"),
     ("_cross_sell", "Cross-sell"),
+    ("_combined", "Combined-audit break-up"),
+    ("_hub", "Hub / travel cluster"),
     ("country", "Country"),
     ("city", "City"),
     ("state", "State / province"),
@@ -177,6 +185,7 @@ FACTORY_COLUMNS = [
     ("cert_or_audit_date", "Date published by company"),
     ("_renewal", "Renewal window"),
     ("cert_expiry", "Certificate expiry"),
+    ("iso_certification_body", "ISO certification body (public record)"),
     ("_expiry_flag", "Expiry priority"),
     ("listed_by_buyers", "Listed by buyers (published)"),
     ("_brand_links", "What those buyers require"),
@@ -197,6 +206,9 @@ FACTORY_COLUMNS = [
     ("notes", "Notes"),
     ("_draft", "Outreach draft (edit, then send it yourself)"),
     ("_whatsapp", "WhatsApp draft (edit, then send it yourself)"),
+    ("_fu_day5", "Follow-up day 5 (email draft)"),
+    ("_fu_day12", "Follow-up day 12 (WhatsApp draft)"),
+    ("_fu_dates", "Follow-up dates"),
     *FOLLOWUP_COLUMNS,
 ]
 
@@ -226,6 +238,9 @@ BRAND_COLUMNS = [
     ("notes", "Notes"),
     ("_draft", "Outreach draft (edit, then send it yourself)"),
     ("_whatsapp", "WhatsApp draft (edit, then send it yourself)"),
+    ("_fu_day5", "Follow-up day 5 (email draft)"),
+    ("_fu_day12", "Follow-up day 12 (WhatsApp draft)"),
+    ("_fu_dates", "Follow-up dates"),
     *FOLLOWUP_COLUMNS,
 ]
 
@@ -469,6 +484,11 @@ def validate_record(rec: dict, blocked: set[str], today: dt.date | None = None,
                       "(a buyer's published supplier list or an Open Supply Hub page)")
     if r["listed_by_buyers"] and r["kind"] != "factory":
         errors.append("listed_by_buyers is for factory records")
+    if r.get("iso_certification_body"):
+        if not r.get("iso_certification_body_source_url"):
+            errors.append("iso_certification_body needs 'iso_certification_body_source_url' (a public certificate record)")
+        if not any(x.startswith("ISO ") for x in r["standards"]):
+            errors.append("iso_certification_body is only for ISO certificates; SMETA and SLCP auditors are not public")
     if r.get("email_check") and r["email_check"] not in EMAIL_CHECKS:
         errors.append(f"email_check must be one of: {', '.join(EMAIL_CHECKS)}")
     if r.get("email_check") == "domain not found":
@@ -811,6 +831,151 @@ def cross_sell(r: dict) -> str:
     return f"Has {', '.join(parts)}, no SMETA or SLCP audit published" if parts else ""
 
 
+def combined_audit_flag(r: dict) -> str:
+    """amfori BSCI plus another social scheme: amfori has run single-scheme audits only since 1 December 2025."""
+    have = set(r.get("standards") or [])
+    if r.get("kind") != "factory" or "amfori BSCI" not in have:
+        return ""
+    others = [x for x in r.get("standards") or [] if x in SOCIAL_AUDITS | {"WRAP", "SA8000"}]
+    if not others:
+        return ""
+    return (f"Claims amfori BSCI and {', '.join(others)}: amfori has run single-scheme audits only since "
+            "1 December 2025, so these may now need separate audits")
+
+
+_HUBS_CACHE: list[dict] | None = None
+
+
+def hub_of(r: dict) -> str:
+    """The industrial hub a lead's city belongs to (config/hubs.json), else its city."""
+    global _HUBS_CACHE
+    if _HUBS_CACHE is None:
+        _HUBS_CACHE = load_hubs()
+    city = fold(r.get("city"))
+    if not city:
+        return ""
+    for h in _HUBS_CACHE:
+        names = [h["name"], h.get("local_name", "")] + h.get("areas", [])
+        if fold(r.get("country")) == fold(h["country"]) and city in {fold(n) for n in names if n}:
+            return h["name"]
+    return str(r.get("city"))
+
+
+def trip_clusters(leads: list[dict], today: dt.date) -> list[dict]:
+    """Group leads by hub or city, so one trip can cover several factories."""
+    groups: dict[tuple[str, str], list[dict]] = {}
+    for r in leads:
+        hub = hub_of(r)
+        if hub:
+            groups.setdefault((r["country"], hub), []).append(r)
+    out = []
+    for (country, hub), rows in groups.items():
+        rows = sorted(rows, key=lambda r: -lead_score(r, today)[0])
+        out.append({"hub": hub, "country": country, "count": len(rows),
+                    "top": lead_score(rows[0], today)[0],
+                    "companies": "; ".join(f"{r['company']} ({lead_score(r, today)[0]})" for r in rows)})
+    return sorted(out, key=lambda g: (-g["count"], -g["top"], g["hub"]))
+
+
+def _as_date(value) -> dt.date | None:
+    if isinstance(value, dt.datetime):
+        return value.date()
+    if isinstance(value, dt.date):
+        return value
+    try:
+        return dt.date.fromisoformat(str(value).strip()[:10])
+    except ValueError:
+        return None
+
+
+def followup_dates(last_contact) -> str:
+    d = _as_date(last_contact)
+    if not d:
+        return "Fill in 'Last contact' when you send the first email"
+    return f"Day 5: {(d + dt.timedelta(days=4)).isoformat()}; day 12: {(d + dt.timedelta(days=11)).isoformat()}"
+
+
+def followup_day5(r: dict, today: dt.date | None = None, profile: dict | None = None) -> str:
+    """Second touch: a short email nudge, only if there has been no reply."""
+    if r.get("verification_status") == "Could not confirm":
+        return ""
+    profile = profile if profile is not None else load_seller_profile()
+    greet = r.get("contact_person") or f"{r['company']} team"
+    scheme = "social audit" if r["kind"] == "brand" else ("SMETA or SLCP" if cross_sell(r) else first_scheme(r))
+    timing = ""
+    windows = renewal_windows(r, today)
+    if expiry_flag(r, today).startswith(("Hot", "Soon")):
+        timing = f"With your certificate due around {r['cert_expiry']}, booking early usually gives more date options. "
+    elif windows and windows[0][1] in ("due", "coming up"):
+        timing = f"Your next {windows[0][0]} may be coming up, and booking early usually gives more date options. "
+    return (
+        f"Send only if there has been no reply.\n\n"
+        f"Subject: Re: {scheme} audit support for {r['company']}\n\n"
+        f"Hi {greet},\n\n"
+        f"Just following up on my note about {scheme} audits. {timing}"
+        f"I can also share a short readiness checklist if that would help.\n\n"
+        f"If now isn't the right time, just say so and I won't follow up again.\n\n{_signoff(profile)}"
+    )
+
+
+def followup_day12(r: dict, profile: dict | None = None) -> str:
+    """Third and last touch: one short WhatsApp message, only where the company publishes a phone number."""
+    if r.get("verification_status") == "Could not confirm" or not r.get("phones"):
+        return ""
+    profile = profile if profile is not None else load_seller_profile()
+    greet = r.get("contact_person") or f"{r['company']} team"
+    return (f"Send only if there has been no reply. Hello {greet}, {profile.get('name') or '[your name]'} from "
+            f"{profile.get('organisation') or '[your organisation]'} here, with one last short follow-up on your next "
+            f"audit. Happy to share a quote or a readiness checklist whenever useful. If not, no problem, "
+            f"I won't message again.")
+
+
+def load_checklists(path: Path = CHECKLISTS_FILE) -> dict:
+    data = read_json(path)
+    if not isinstance(data, dict) or not isinstance(data.get("schemes"), dict):
+        raise InputError(f"{path}: expected an object with 'general' and 'schemes'")
+    return data
+
+
+def checklist_scheme(r: dict, checklists: dict) -> str | None:
+    """The scheme to prepare a factory for: the one it claims that has a checked checklist."""
+    if r.get("kind") != "factory":
+        return None
+    return next((s for s in r.get("standards") or [] if s in checklists["schemes"]), None)
+
+
+def checklist_markdown(r: dict, scheme: str, checklists: dict, profile: dict | None = None) -> str:
+    profile = profile if profile is not None else load_seller_profile()
+    info = checklists["schemes"][scheme]
+    by = profile.get("organisation") or "[your organisation]"
+    lines = [f"# {scheme} audit readiness checklist", "", f"For {r['company']}. Prepared by {by}.", "",
+             "General preparation guidance, not the scheme's official checklist. Check the scheme owner's "
+             "current documents before the audit.", "", f"## {checklists['general']['title']}", ""]
+    lines += [f"- [ ] {item}" for item in checklists["general"]["items"]]
+    lines += ["", f"## {scheme}", ""] + [f"- {n}" for n in info["notes"]]
+    lines += ["", f"Scheme notes checked on {info['checked_on']} against:"] + [f"- {u}" for u in info["sources"]]
+    return "\n".join(lines) + "\n"
+
+
+def checklist_filename(r: dict, scheme: str) -> str:
+    slug = re.sub(r"[^\w-]+", "-", fold(r["company"])).strip("-")[:60] or "lead"
+    return f"{slug}-{re.sub(r'[^A-Za-z0-9]+', '', scheme)}-checklist.md"
+
+
+def write_checklists(records: list[dict], out_dir: str | Path, profile: dict | None = None) -> list[Path]:
+    checklists = load_checklists()
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    written = []
+    for r in dedupe(records):
+        scheme = checklist_scheme(r, checklists)
+        if scheme and r.get("verification_status") != "Could not confirm":
+            path = out / checklist_filename(r, scheme)
+            path.write_text(checklist_markdown(r, scheme, checklists, profile), encoding="utf-8")
+            written.append(path)
+    return written
+
+
 def why_now(r: dict, today: dt.date | None = None) -> str:
     """One line on why this lead may need an audit soon. An estimate from public dates, never a fact."""
     today = today or dt.date.today()
@@ -826,6 +991,8 @@ def why_now(r: dict, today: dt.date | None = None) -> str:
         reasons.append(f"{std} renewal {window}: last published date {m} months ago")
     if cross_sell(r):
         reasons.append(cross_sell(r))
+    if combined_audit_flag(r):
+        reasons.append("may need separate audits now that amfori has ended combined audits")
     return ("Estimate from public dates: " + "; ".join(reasons)) if reasons else ""
 
 
@@ -892,6 +1059,8 @@ def lead_score(r: dict, today: dt.date | None = None) -> tuple[int, str]:
         score, why = score + SCORE_EXPIRY[flag], why + [f"expiry {flag} +{SCORE_EXPIRY[flag]}"]
     if cross_sell(r):
         score, why = score + 10, why + ["cross-sell +10"]
+    if combined_audit_flag(r):
+        score, why = score + 10, why + ["combined-audit break-up +10"]
     if trigger_is_fresh(r, today):
         score, why = score + SCORE_TRIGGER, why + [f"buying trigger +{SCORE_TRIGGER}"]
     try:
@@ -1005,9 +1174,21 @@ def outreach_draft(r: dict, ctx: dict, today: dt.date | None = None, profile: di
         f"I saw on {where} that {company} {works}. {extra}"
         f"{_who(profile)} We run {services} for {r.get('sector') or 'manufacturing'} suppliers{area}."
         f"{_credentials(profile)}\n\n"
-        f"If you have an audit or verification coming up, I'd be glad to share our schedule and a quote.\n\n"
+        f"If you have an audit or verification coming up, I'd be glad to share our schedule and a quote."
+        f"{_checklist_line(r)}\n\n"
         f"If this isn't useful, just reply and I won't contact you again.\n\n{_signoff(profile)}"
     )
+
+
+def _checklist_line(r: dict) -> str:
+    try:
+        scheme = checklist_scheme(r, load_checklists())
+    except InputError:
+        return ""
+    if not scheme:
+        return ""
+    return (f" I've attached a short {scheme} readiness checklist in case it helps. "
+            f"[Attach {checklist_filename(r, scheme)} from the checklists command, or delete this sentence.]")
 
 
 def read_followups(path: str | Path) -> dict[str, dict[str, object]]:
@@ -1244,6 +1425,17 @@ def write_workbook(records: list[dict], out: str | Path, scope: dict | None = No
             return lead_score(r, today)[1]
         if key == "_cross_sell":
             return cross_sell(r)
+        if key == "_combined":
+            return combined_audit_flag(r)
+        if key == "_hub":
+            return hub_of(r)
+        if key in ("_fu_day5", "_fu_day12", "_fu_dates"):
+            status = str(followups.get(name_key(r), {}).get("Status") or "").strip().casefold()
+            if status in FOLLOWUPS_STOP:
+                return "Stopped: the lead has replied, decided or opted out."
+            if key == "_fu_dates":
+                return followup_dates(followups.get(name_key(r), {}).get("Last contact"))
+            return followup_day5(r, today, profile) if key == "_fu_day5" else followup_day12(r, profile)
         if key == "_whatsapp":
             status = str(followups.get(name_key(r), {}).get("Status") or "").casefold()
             return "" if status == "do not contact" else whatsapp_draft(r, today, profile)
@@ -1288,7 +1480,8 @@ def write_workbook(records: list[dict], out: str | Path, scope: dict | None = No
                  and (r.get("phones") or r.get("emails") or r.get("contact_page"))]
     top = sorted(callable_, key=lambda r: (-lead_score(r, today)[0], r["company"].lower()))[:CALL_LIST_SIZE]
     call = wb.create_sheet("Call list")
-    call_cols = ["Rank", "Company", "Type", "Country", "City", "Lead score", "Why now", "Scope (as published)",
+    call_cols = ["Rank", "Company", "Type", "Country", "City", "Hub / travel cluster", "Lead score", "Why now",
+                 "Scope (as published)",
                  "Workers (as published)", "Products (as published)", "Best contact (as published)",
                  "Outreach draft (edit, then send it yourself)", "WhatsApp draft (edit, then send it yourself)"]
     call.append(call_cols)
@@ -1297,18 +1490,31 @@ def write_workbook(records: list[dict], out: str | Path, scope: dict | None = No
         c.fill = header_fill
         c.alignment = Alignment(wrap_text=True, vertical="top")
     for i, r in enumerate(top, start=2):
-        values = [i - 1, r["company"], r.get("buyer_type") or r["kind"], r["country"], r.get("city"),
+        values = [i - 1, r["company"], r.get("buyer_type") or r["kind"], r["country"], r.get("city"), hub_of(r),
                   lead_score(r, today)[0], why_now(r, today), "; ".join(r.get("standards") or []),
                   r.get("worker_count"), r.get("product_type"), best_contact(r),
                   outreach_draft(r, ctx, today, profile), whatsapp_draft(r, today, profile)]
         for j, v in enumerate(values, start=1):
             set_text(call.cell(row=i, column=j), cell_value(v))
-    for j, width in enumerate((6, 28, 12, 14, 16, 10, 50, 26, 14, 20, 32, 60, 45), start=1):
+    for j, width in enumerate((6, 28, 12, 14, 16, 18, 10, 50, 26, 14, 20, 32, 60, 45), start=1):
         call.column_dimensions[get_column_letter(j)].width = width
     for row in call.iter_rows(min_row=2):
         for c in row:
             c.alignment = Alignment(wrap_text=True, vertical="top")
     call.freeze_panes = "C2"
+
+    # Trips: the best leads grouped by hub or city, so one auditor trip covers several factories.
+    pool = sorted(callable_, key=lambda r: (-lead_score(r, today)[0], r["company"].lower()))[:TRIP_POOL_SIZE]
+    trips = wb.create_sheet("Trips")
+    trips.append(["Hub / travel cluster", "Country", "Leads", "Top score", "Companies (score)"])
+    for c in trips[1]:
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = header_fill
+    for i, g in enumerate(trip_clusters(pool, today), start=2):
+        for j, v in enumerate((g["hub"], g["country"], g["count"], g["top"], g["companies"]), start=1):
+            set_text(trips.cell(row=i, column=j), v)
+    for j, width in enumerate((24, 14, 8, 10, 90), start=1):
+        trips.column_dimensions[get_column_letter(j)].width = width
     for name in order:
         rows = sorted(groups[name], key=lambda r: (-lead_score(r, today)[0], r["company"].lower()))
         cols = BRAND_COLUMNS if name in brand_sheets else FACTORY_COLUMNS
@@ -1361,6 +1567,7 @@ def write_workbook(records: list[dict], out: str | Path, scope: dict | None = No
             ("cert_expiry_source_url", "certificate expiry", "date_seen"),
             ("listed_by_buyers_source_url", "buyer link", "date_seen"),
             ("trigger_source_url", "buying trigger", "trigger_date"),
+            ("iso_certification_body_source_url", "ISO certification body", "date_seen"),
         ):
             u = r.get(key)
             if u and (u, use, r["company"]) not in seen:
@@ -1381,6 +1588,15 @@ def write_workbook(records: list[dict], out: str | Path, scope: dict | None = No
         ("", ""),
         ("Call list", f"The top {CALL_LIST_SIZE} leads by score that you have not pitched, won or opted out, with "
                       "one line on why now. 'Why now' is an estimate from public dates, not a fact."),
+        ("Trips", f"The best {TRIP_POOL_SIZE} leads grouped by industrial hub or city (config/hubs.json), so one "
+                  "auditor trip can cover several factories."),
+        ("Follow-ups", "Day 5 email and day 12 WhatsApp drafts, to send only if there has been no reply. They stop "
+                       "once Status is Replied, Meeting booked, Quoted, Won, Lost or Do not contact. Fill in "
+                       "'Last contact' to see the dates."),
+        ("Combined-audit break-up", "Claims amfori BSCI and another social scheme: amfori has run single-scheme "
+                                    "audits only since 1 December 2025 (config/market_rules.json)."),
+        ("ISO certification body", "Only from a public certificate record. SMETA and SLCP auditors are not "
+                                   "public, so they are never recorded."),
         ("Rows per sheet", ""),
         *[(n, counts[n]) for n in order],
         ("", ""),
@@ -1914,6 +2130,10 @@ def main(argv: list[str] | None = None) -> int:
     dm = sub.add_parser("demo", help="rebuild examples/demo-workbook.xlsx from the made-up sample")
     dm.add_argument("-o", "--out", default=str(DEMO_FILE))
 
+    ck = sub.add_parser("checklists", help="write a readiness checklist per factory, for schemes with checked notes")
+    ck.add_argument("records")
+    ck.add_argument("--out-dir", default="leads/checklists")
+
     rc = sub.add_parser("recheck", help="list leads whose renewal or certificate needs another look")
     rc.add_argument("records")
     rc.add_argument("-o", "--out", help="also write them to a workbook")
@@ -2052,6 +2272,14 @@ def _run(args) -> int:
     if args.cmd == "demo":
         counts = build_demo(args.out)
         print(f"wrote {args.out} ({sum(counts.values())} made-up row(s))")
+        return 0
+
+    if args.cmd == "checklists":
+        records, _ = load_records(args.records)
+        paths = write_checklists(records, args.out_dir)
+        for path in paths:
+            print(f"wrote {path}")
+        print(f"{len(paths)} checklist(s); schemes with checked notes: {', '.join(load_checklists()['schemes'])}")
         return 0
 
     if args.cmd == "recheck":

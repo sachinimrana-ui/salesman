@@ -135,7 +135,12 @@ A candidate becomes a record only when all of these hold:
    exact scope above. Leave a field blank rather than estimate it.
 6. **Dates.** `date_seen` is today. `cert_or_audit_date` and `cert_expiry` only
    if published. Never infer a date.
-7. **Unsure?** Leave the field empty and say why in `notes`.
+7. **Current certification body, ISO only.** When a public certificate record
+   (IAF CertSearch or the issuing body's checker) names the body that issued an
+   ISO certificate, record it in `iso_certification_body` with its source. It
+   tells you whether to pitch on speed or on price. SMETA and SLCP auditors are
+   not public, so never record or guess them.
+8. **Unsure?** Leave the field empty and say why in `notes`.
 
 A certificate claim is not proof of a valid certificate. The sheet says what
 the company claims, where, and when you saw it.
@@ -242,6 +247,9 @@ The workbook holds:
   pitched, contacted, quoted, won or marked "Do not contact", with *why now*
   (labelled as an estimate from public dates), scope, workers, products, the
   best published contact, and email and WhatsApp drafts.
+- **Trips**: the best 30 leads grouped by industrial hub or city
+  (`config/hubs.json`, with nearby areas such as Gazipur for Dhaka), so one
+  auditor trip can cover several factories.
 - One sheet per country for factories, and a `Brands - <country>` sheet for
   buyers, sorted by **lead score** with a "Why this score" column.
 - `Sources` (every URL used, with dates) and `About this file` (scope, review
@@ -261,7 +269,9 @@ scheme changes behind them, each with its source and the date it was checked.
 
 **Cross-sell** marks factories that hold ISO 9001 or WRAP, are Sedex members,
 or publish amfori BSCI (amfori ended combined audits on 1 December 2025), but
-publish no SMETA or SLCP audit.
+publish no SMETA or SLCP audit. **Combined-audit break-up** marks factories that
+claim amfori BSCI together with another social scheme, since they may now need
+separate audits.
 
 **Drafts.** Each row gets an email draft and, where the company publishes a
 phone number, a WhatsApp draft. Both use the company's own claim and context
@@ -269,6 +279,19 @@ and claim only what `config/seller-profile.local.json` lists about the sender
 (copy it from `config/seller-profile.json`; it is never committed). Anything
 missing stays as a `[placeholder]`. The user edits, fact-checks and sends each
 one personally. Nothing in this skill sends anything.
+
+**Three touches.** Each row also gets a day-5 email nudge and a day-12
+WhatsApp message, both marked "send only if there has been no reply". When the
+user fills in "Last contact", the "Follow-up dates" column shows when each is
+due. They stop as soon as Status is Replied, Meeting booked, Quoted, Won, Lost
+or Do not contact.
+
+**Readiness checklists.** `python3 scripts/salesman.py checklists leads/reviewed.json`
+writes a one-page Markdown checklist per factory into `leads/checklists/`, for
+schemes whose current version was checked on the scheme owner's site
+(`config/checklists.json`: WRAP, SLCP and SA8000 so far; not SMETA, because
+SMETA 7.0's launch date could not be confirmed). The email draft then offers it
+as an attachment, which the user attaches or deletes.
 
 Separate commands, if needed: `validate`, `build` (with `--finder-notes` and
 `--keep-followups`), `diff`, and `export-csv --preset hubspot|pipedrive|generic`.

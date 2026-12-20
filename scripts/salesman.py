@@ -20,10 +20,15 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import difflib
+import ipaddress
 import json
 import re
+import socket
 import sys
 import time
+import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 import urllib.robotparser
@@ -74,21 +79,46 @@ EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$")
 PHONE_RE = re.compile(r"^\+?[0-9][0-9 ()./-]{5,}$")
 DATE_RE = re.compile(r"^\d{4}(-\d{2}(-\d{2})?)?$")
 MAX_EVIDENCE_WORDS = 25
+STALE_AFTER_YEARS = 2  # SMETA and SLCP usually repeat every one to two years
+REVIEWER_FIELDS = ("contact_check", "verification_status", "verification_source_url",
+                   "verified_on", "verification_notes")
 
 # Set by the head reviewer, never by the agent that found the lead.
 VERIFICATION_STATUSES = ("Verified", "Partly verified", "Claim only", "Could not confirm")
 CONTACT_CHECKS = ("found on page", "not found", "not checked")
 ISO_REGISTER_HINTS = ("iafcertsearch.org",)
+
+# Sites many unrelated companies share. A website on one of these never merges records.
+SHARED_HOSTS = {
+    "indiamart.com", "dir.indiamart.com", "tradeindia.com", "exportersindia.com", "alibaba.com",
+    "made-in-china.com", "globalsources.com", "indotrading.com", "justdial.com", "sites.google.com",
+    "wixsite.com", "blogspot.com", "wordpress.com", "business.site", "linktr.ee",
+}
+RESERVED_SHEETS = {"about this file", "sources"}
+TEXT_FIELDS = (
+    "kind", "company", "country", "city", "state", "sector", "requirements", "claim_evidence",
+    "claim_source_url", "cert_or_audit_date", "contact_person", "contact_role", "website", "contact_page",
+    "contact_source_url", "date_seen", "notes", "contact_check", "verification_status",
+    "verification_source_url", "verified_on", "verification_notes",
+)
+LIST_FIELDS = ("standards", "phones", "emails")
+FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+class InputError(ValueError):
+    """A problem with the user's input that should be reported without a traceback."""
 USER_AGENT = "salesman-skill (+https://github.com/sachinimrana-ui/salesman)"
 
 FACTORY_COLUMNS = [
     ("company", "Company"),
     ("verification_status", "Verification status"),
+    ("country", "Country"),
     ("city", "City"),
     ("state", "State / province"),
     ("sector", "Sector"),
     ("standards", "Standards claimed"),
     ("cert_or_audit_date", "Date published by company"),
+    ("_age_flag", "Claim age"),
     ("contact_person", "Contact person (as published)"),
     ("contact_role", "Role"),
     ("phones", "Phone(s)"),
@@ -108,6 +138,7 @@ FACTORY_COLUMNS = [
 BRAND_COLUMNS = [
     ("company", "Brand / buyer"),
     ("verification_status", "Verification status"),
+    ("country", "Sourcing country"),
     ("sector", "Sector"),
     ("requirements", "What they require of suppliers"),
     ("standards", "Schemes named"),
@@ -128,23 +159,45 @@ BRAND_COLUMNS = [
 # --------------------------------------------------------------------------
 # Loading and normalising
 
-def load_records(path: str | Path) -> tuple[list[dict], dict]:
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+def read_json(path: str | Path):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise InputError(f"{path}: file not found")
+    except json.JSONDecodeError as exc:
+        raise InputError(f"{path}: not valid JSON (line {exc.lineno}, column {exc.colno}: {exc.msg})")
+
+
+def split_records(data) -> tuple[list[dict], dict]:
     if isinstance(data, list):
-        return data, {}
-    if isinstance(data, dict) and isinstance(data.get("records"), list):
-        return data["records"], data.get("scope") or {}
-    raise ValueError("Input must be a list of records or an object with a 'records' list.")
+        records, scope = data, {}
+    elif isinstance(data, dict) and isinstance(data.get("records"), list):
+        records, scope = data["records"], data.get("scope") or {}
+    else:
+        raise InputError("Input must be a list of records or an object with a 'records' list.")
+    bad = [i + 1 for i, r in enumerate(records) if not isinstance(r, dict)]
+    if bad:
+        raise InputError(f"records {bad} are not JSON objects")
+    if not isinstance(scope, dict):
+        raise InputError("'scope' must be a JSON object")
+    return records, scope
+
+
+def load_records(path: str | Path) -> tuple[list[dict], dict]:
+    return split_records(read_json(path))
 
 
 def load_blocked_domains(path: Path = BLOCKED_DOMAINS_FILE) -> set[str]:
+    """Read the blocked-domain list. A missing or empty list is an error, never a silent pass."""
     if not path.exists():
-        return set()
+        raise InputError(f"blocked-domain list not found at {path}; refusing to run without it")
     out = set()
     for line in path.read_text(encoding="utf-8").splitlines():
         line = line.split("#", 1)[0].strip().lower()
         if line:
             out.add(line)
+    if not out:
+        raise InputError(f"blocked-domain list at {path} is empty; refusing to run without it")
     return out
 
 
@@ -186,16 +239,46 @@ def normalise(rec: dict) -> dict:
     return r
 
 
+def fold(text) -> str:
+    return unicodedata.normalize("NFKC", str(text or "")).casefold().strip()
+
+
 def company_key(name: str) -> str:
-    n = name.lower()
+    """A matching key for a company name. Works for any script, not only Latin letters."""
+    n = fold(name)
     n = re.sub(r"\b(private|pvt|limited|ltd|llp|pt|tbk|inc|co|company|corp|corporation)\b\.?", " ", n)
-    return re.sub(r"[^a-z0-9]+", "", n)
+    key = "".join(ch for ch in n if ch.isalnum())
+    return key or re.sub(r"\s+", " ", fold(name))
+
+
+def name_key(r: dict) -> str:
+    return f"name:{company_key(r.get('company', ''))}|{fold(r.get('country'))}|{r.get('kind')}"
+
+
+def web_key(r: dict) -> str | None:
+    """Website key, only for a company's own home page on a host it does not share."""
+    site = r.get("website")
+    if not site:
+        return None
+    parts = urllib.parse.urlsplit(site)
+    host = host_of(site)
+    if not host or parts.path.strip("/") or any(host == h or host.endswith("." + h) for h in SHARED_HOSTS):
+        return None
+    return f"web:{host}|{r.get('kind')}"
+
+
+def names_similar(a: str, b: str) -> bool:
+    ka, kb = company_key(a), company_key(b)
+    if not ka or not kb:
+        return False
+    return ka in kb or kb in ka or difflib.SequenceMatcher(None, ka, kb).ratio() >= 0.8
 
 
 def record_keys(r: dict) -> set[str]:
-    keys = {f"name:{company_key(r.get('company', ''))}|{str(r.get('country', '')).lower()}|{r.get('kind')}"}
-    if r.get("website"):
-        keys.add(f"web:{host_of(r['website'])}|{r.get('kind')}")
+    keys = {name_key(r)}
+    w = web_key(r)
+    if w:
+        keys.add(w)
     return keys
 
 
@@ -210,6 +293,14 @@ def is_url(value: str) -> bool:
 def validate_record(rec: dict, blocked: set[str], today: dt.date | None = None,
                     require_review: bool = True) -> tuple[list[str], list[str]]:
     today = today or dt.date.today()
+    type_errors = [f"'{f}' must be text" for f in TEXT_FIELDS
+                   if rec.get(f) is not None and not isinstance(rec.get(f), str)]
+    type_errors += [f"'{f}' must be a list of text or one text value" for f in LIST_FIELDS
+                    if rec.get(f) is not None and not (
+                        isinstance(rec.get(f), str)
+                        or (isinstance(rec.get(f), list) and all(isinstance(x, str) for x in rec[f])))]
+    if type_errors:
+        return type_errors, []
     r = normalise(rec)
     errors: list[str] = []
     warnings: list[str] = []
@@ -271,10 +362,15 @@ def validate_record(rec: dict, blocked: set[str], today: dt.date | None = None,
                 continue
             if d > today:
                 errors.append("date_seen is in the future")
-        elif not DATE_RE.match(str(v)):
-            errors.append("cert_or_audit_date must be YYYY, YYYY-MM or YYYY-MM-DD")
-        elif int(str(v)[:4]) < today.year - 3:
-            warnings.append("cert_or_audit_date is more than three years old")
+        else:
+            d = parse_partial_date(str(v))
+            if d is None:
+                errors.append("cert_or_audit_date must be a real date as YYYY, YYYY-MM or YYYY-MM-DD")
+            elif d > today:
+                errors.append("cert_or_audit_date is in the future")
+            elif is_stale(d, today):
+                warnings.append(f"cert_or_audit_date is more than {STALE_AFTER_YEARS} years old; "
+                                "the claim may be out of date")
 
     if require_review:
         errors += verification_errors(r, warnings, today)
@@ -282,6 +378,32 @@ def validate_record(rec: dict, blocked: set[str], today: dt.date | None = None,
     if not r["phones"] and not r["emails"] and not r.get("contact_page"):
         warnings.append("no published contact found")
     return errors, warnings
+
+
+def is_stale(d: dt.date, today: dt.date) -> bool:
+    try:
+        cutoff = today.replace(year=today.year - STALE_AFTER_YEARS)
+    except ValueError:  # 29 February
+        cutoff = today.replace(year=today.year - STALE_AFTER_YEARS, day=28)
+    return d < cutoff
+
+
+def age_flag(r: dict, today: dt.date | None = None) -> str:
+    d = parse_partial_date(str(r.get("cert_or_audit_date") or ""))
+    if d and is_stale(d, today or dt.date.today()):
+        return f"Older than {STALE_AFTER_YEARS} years"
+    return ""
+
+
+def parse_partial_date(v: str) -> dt.date | None:
+    """Parse YYYY, YYYY-MM or YYYY-MM-DD into the earliest real date it can mean, or None."""
+    if not DATE_RE.match(v):
+        return None
+    parts = [int(x) for x in v.split("-")] + [1, 1]
+    try:
+        return dt.date(parts[0], parts[1], parts[2])
+    except ValueError:
+        return None
 
 
 def verification_errors(r: dict, warnings: list[str], today: dt.date) -> list[str]:
@@ -315,10 +437,17 @@ def verification_errors(r: dict, warnings: list[str], today: dt.date) -> list[st
     if status == "Verified":
         own = host_of(r.get("website") or "")
         src = host_of(r.get("verification_source_url") or "")
-        if own and src and (src == own or src.endswith("." + own)):
+        if r["kind"] == "factory" and not own:
+            errors.append("'Verified' factory needs 'website', so the reviewer's source can be shown to be independent")
+        if own and src and (src == own or src.endswith("." + own) or own.endswith("." + src)):
             errors.append("'Verified' needs a source other than the company's own website")
-        if has_contact and check != "found on page":
-            errors.append("'Verified' needs every phone and email found on its cited page (contact_check)")
+        claim = host_of(r.get("claim_source_url") or "")
+        if r["kind"] == "factory" and own and claim and (claim == own or claim.endswith("." + own)) and src == claim:
+            errors.append("'Verified' cannot rest on the company's own claim page")
+
+    if status in ("Verified", "Claim only") and has_contact and check != "found on page":
+        errors.append(f"'{status}' needs every phone and email found on its cited page "
+                      "(contact_check 'found on page'); otherwise use 'Partly verified' or 'Could not confirm'")
         iso = [x for x in r["standards"] if x.startswith("ISO ")]
         if iso and not any(h in src for h in ISO_REGISTER_HINTS):
             warnings.append("ISO marked Verified without IAF CertSearch: make sure the source is an accredited register")
@@ -373,12 +502,22 @@ def merge(a: dict, b: dict) -> dict:
     return out
 
 
+def find_match(rec: dict, result: list[dict], index: dict[str, int]) -> int | None:
+    """Same name and country always matches. Same home page matches only if the names are close."""
+    hit = index.get(name_key(rec))
+    if hit is not None:
+        return hit
+    w = web_key(rec)
+    if w and w in index and names_similar(rec.get("company", ""), result[index[w]].get("company", "")):
+        return index[w]
+    return None
+
+
 def dedupe(records: list[dict]) -> list[dict]:
     result: list[dict] = []
     index: dict[str, int] = {}
     for rec in map(normalise, records):
-        keys = record_keys(rec)
-        hit = next((index[k] for k in keys if k in index), None)
+        hit = find_match(rec, result, index)
         if hit is None:
             result.append(rec)
             pos = len(result) - 1
@@ -386,22 +525,65 @@ def dedupe(records: list[dict]) -> list[dict]:
             result[hit] = merge(result[hit], rec)
             pos = hit
         for k in record_keys(result[pos]):
-            index[k] = pos
+            index.setdefault(k, pos)
     return result
+
+
+def split_for_review(rows: list[dict]) -> tuple[list[dict], dict[str, str], int]:
+    """Give the head reviewer records without the finder's notes or any verdict.
+
+    Returns the records for review, the finder's notes keyed by company, and how
+    many reviewer fields the finder had filled in (and that were removed).
+    """
+    review, notes, removed = [], {}, 0
+    for r in rows:
+        clean = {k: v for k, v in r.items() if k != "notes" and k not in REVIEWER_FIELDS}
+        removed += sum(1 for k in REVIEWER_FIELDS if r.get(k))
+        if r.get("notes"):
+            notes[name_key(r)] = r["notes"]
+        review.append(clean)
+    return review, notes, removed
+
+
+def attach_notes(rows: list[dict], notes: dict[str, str]) -> list[dict]:
+    out = []
+    for r in rows:
+        n = notes.get(name_key(r))
+        if n and n not in str(r.get("notes") or ""):
+            r = {**r, "notes": f"{r['notes']}; {n}" if r.get("notes") else n}
+        out.append(r)
+    return out
 
 
 # --------------------------------------------------------------------------
 # Workbook
 
-def sheet_title(name: str) -> str:
-    clean = re.sub(r"[\[\]:*?/\\]", "-", name)
-    return clean[:31]
+def sheet_title(name: str, used: set[str]) -> str:
+    """A legal, unique sheet title. Excel compares titles case-insensitively and caps them at 31 characters."""
+    clean = re.sub(r"[\[\]:*?/\\]", "-", name).strip().strip("'") or "Sheet"
+    if clean.casefold() in RESERVED_SHEETS:
+        clean = f"{clean} (country)"
+    title, n = clean[:31], 2
+    while title.casefold() in used:
+        suffix = f" ({n})"
+        title, n = clean[:31 - len(suffix)] + suffix, n + 1
+    used.add(title.casefold())
+    return title
 
 
 def cell_value(v):
     if isinstance(v, list):
-        return "; ".join(v)
+        return "; ".join(str(x) for x in v)
     return v if v is not None else ""
+
+
+def set_text(cell, value) -> None:
+    """Write a value so that Excel can never treat it as a formula."""
+    cell.value = value
+    if isinstance(value, str):
+        cell.data_type = "s"
+        if value.startswith(FORMULA_PREFIXES):
+            cell.quotePrefix = True
 
 
 def write_workbook(records: list[dict], out: str | Path, scope: dict | None = None, title_note: str = "") -> dict[str, int]:
@@ -414,25 +596,39 @@ def write_workbook(records: list[dict], out: str | Path, scope: dict | None = No
     about = wb.active
     about.title = "About this file"
 
-    groups: dict[str, list[dict]] = {}
+    # Group by kind and case-folded country, so "India" and "india" share one sheet.
+    grouped: dict[tuple[str, str], list[dict]] = {}
+    shown: dict[tuple[str, str], str] = {}
     for r in records:
-        name = r["country"] if r["kind"] == "factory" else f"Brands - {r['country']}"
-        groups.setdefault(sheet_title(name), []).append(r)
+        key = (r["kind"], fold(r["country"]))
+        grouped.setdefault(key, []).append(r)
+        shown.setdefault(key, str(r["country"]).strip())
+    used = set(RESERVED_SHEETS)
+    groups: dict[str, list[dict]] = {}
+    brand_sheets: set[str] = set()
+    for key in sorted(grouped, key=lambda k: (k[0] == "brand", k[1])):
+        label = shown[key] if key[0] == "factory" else f"Brands - {shown[key]}"
+        title = sheet_title(label, used)
+        groups[title] = grouped[key]
+        if key[0] == "brand":
+            brand_sheets.add(title)
 
-    order = sorted(groups, key=lambda n: (n.startswith("Brands - "), n.lower()))
+    order = list(groups)
     counts: dict[str, int] = {}
     header_fill = PatternFill("solid", fgColor="1F3A5F")
     for name in order:
         rows = sorted(groups[name], key=lambda r: (str(r.get("city") or ""), r["company"].lower()))
-        cols = BRAND_COLUMNS if name.startswith("Brands - ") else FACTORY_COLUMNS
+        cols = BRAND_COLUMNS if name in brand_sheets else FACTORY_COLUMNS
         ws = wb.create_sheet(name)
         ws.append([label for _, label in cols])
         for c in ws[1]:
             c.font = Font(bold=True, color="FFFFFF")
             c.fill = header_fill
             c.alignment = Alignment(wrap_text=True, vertical="top")
-        for r in rows:
-            ws.append([cell_value(r.get(key)) for key, _ in cols])
+        for i, r in enumerate(rows, start=2):
+            for j, (key, _) in enumerate(cols, start=1):
+                value = age_flag(r) if key == "_age_flag" else r.get(key)
+                set_text(ws.cell(row=i, column=j), cell_value(value))
         for i, (key, _) in enumerate(cols, start=1):
             width = 45 if key in ("claim_evidence", "requirements", "notes") else 24
             ws.column_dimensions[get_column_letter(i)].width = width
@@ -445,7 +641,7 @@ def write_workbook(records: list[dict], out: str | Path, scope: dict | None = No
                 row[1].fill = PatternFill("solid", fgColor=status_fill[row[1].value])
             for c in row:
                 c.alignment = Alignment(wrap_text=True, vertical="top")
-                if isinstance(c.value, str) and c.value.startswith(("http://", "https://")):
+                if isinstance(c.value, str) and is_url(c.value):
                     c.hyperlink = c.value
                     c.font = Font(color="0563C1", underline="single")
         ws.freeze_panes = "B2"
@@ -457,12 +653,21 @@ def write_workbook(records: list[dict], out: str | Path, scope: dict | None = No
     for c in src[1]:
         c.font = Font(bold=True)
     seen = set()
+    row = 2
     for r in records:
-        for key, use in (("claim_source_url", "claim"), ("contact_source_url", "contact")):
+        for key, use, when in (
+            ("claim_source_url", "claim", "date_seen"),
+            ("contact_source_url", "contact", "date_seen"),
+            ("contact_page", "supplier contact page", "date_seen"),
+            ("website", "company website", "date_seen"),
+            ("verification_source_url", "head reviewer's check", "verified_on"),
+        ):
             u = r.get(key)
             if u and (u, use, r["company"]) not in seen:
                 seen.add((u, use, r["company"]))
-                src.append([u, use, r["company"], r.get("date_seen", "")])
+                for j, v in enumerate((u, use, r["company"], r.get(when) or r.get("date_seen", "")), start=1):
+                    set_text(src.cell(row=row, column=j), v)
+                row += 1
     src.column_dimensions["A"].width = 70
     src.column_dimensions["C"].width = 35
 
@@ -495,8 +700,9 @@ def write_workbook(records: list[dict], out: str | Path, scope: dict | None = No
                      "Follow the direct-marketing and data-protection rules that apply to you and to them."),
         ("Sharing", "This file holds personal data. Do not publish it or commit it to a repository."),
     ]
-    for k, v in lines:
-        about.append([k, v])
+    for i, (k, v) in enumerate(lines, start=1):
+        set_text(about.cell(row=i, column=1), k)
+        set_text(about.cell(row=i, column=2), v)
     about["A1"].font = Font(bold=True, size=14)
     about.column_dimensions["A"].width = 24
     about.column_dimensions["B"].width = 100
@@ -512,27 +718,36 @@ def write_workbook(records: list[dict], out: str | Path, scope: dict | None = No
 def read_previous_keys(path: str | Path) -> set[str]:
     from openpyxl import load_workbook
 
+    if not Path(path).exists():
+        raise InputError(f"{path}: previous workbook not found")
     wb = load_workbook(path, read_only=True)
     keys: set[str] = set()
     for ws in wb.worksheets:
-        if ws.title in ("About this file", "Sources"):
-            continue
-        is_brand = ws.title.startswith("Brands - ")
-        kind = "brand" if is_brand else "factory"
-        country = ws.title.removeprefix("Brands - ")
         rows = ws.iter_rows(values_only=True)
         header = next(rows, None)
         if not header:
             continue
         col = {h: i for i, h in enumerate(header)}
-        name_col = col.get("Brand / buyer" if is_brand else "Company")
+        if "Brand / buyer" in col:
+            kind, name_col = "brand", col["Brand / buyer"]
+            country_col = col.get("Sourcing country")
+        elif "Company" in col and "Standards claimed" in col:
+            kind, name_col = "factory", col["Company"]
+            country_col = col.get("Country")
+        else:
+            continue  # About and Sources sheets
+        fallback_country = ws.title.removeprefix("Brands - ")
         web_col = col.get("Website")
         for row in rows:
-            if name_col is None or not row[name_col]:
+            if not row[name_col]:
                 continue
-            keys.add(f"name:{company_key(str(row[name_col]))}|{country.lower()}|{kind}")
-            if web_col is not None and row[web_col]:
-                keys.add(f"web:{host_of(str(row[web_col]))}|{kind}")
+            rec = {
+                "kind": kind,
+                "company": str(row[name_col]),
+                "country": str(row[country_col]) if country_col is not None and row[country_col] else fallback_country,
+                "website": str(row[web_col]) if web_col is not None and row[web_col] else None,
+            }
+            keys |= record_keys(rec)
     return keys
 
 
@@ -576,27 +791,102 @@ def contact_found(text: str, phones: list[str], emails: list[str]) -> dict[str, 
     low = text.lower()
     low_alt = re.sub(r"\s*[\[(]\s*at\s*[\])]\s*", "@", low)
     low_alt = re.sub(r"\s*[\[(]\s*dot\s*[\])]\s*", ".", low_alt)
-    page_digits = digits(text)
     out: dict[str, bool] = {}
     for e in emails:
-        out[e] = e.lower() in low or e.lower() in low_alt
+        # The address must stand alone: not part of a longer local part or a longer domain.
+        pat = re.compile(r"(?<![\w.+-])" + re.escape(e.lower()) + r"(?![\w-]|\.[a-z0-9])")
+        out[e] = bool(pat.search(low) or pat.search(low_alt))
+    numbers = {digits(t).lstrip("0") for t in PHONE_TOKEN_RE.findall(text)}
     for ph in phones:
-        d = digits(ph)
-        out[ph] = len(d) >= 6 and d[-8:] in page_digits
+        out[ph] = phone_matches(digits(ph).lstrip("0"), numbers)
     return out
 
 
-def fetch(url: str, timeout: int = 20) -> str:
+PHONE_TOKEN_RE = re.compile(r"\+?\d[\d ().\-]{4,}\d")
+
+
+def phone_matches(target: str, numbers: set[str]) -> bool:
+    """One number on the page must equal the target, or one end the other with at least 8 digits in common."""
+    if len(target) < 6:
+        return False
+    for n in numbers:
+        if n == target:
+            return True
+        short, long_ = sorted((n, target), key=len)
+        if len(short) >= 8 and long_.endswith(short):
+            return True
+    return False
+
+
+class UnsafeURL(ValueError):
+    pass
+
+
+def _resolve(host: str) -> list[str]:
+    return [info[4][0] for info in socket.getaddrinfo(host, None)]
+
+
+def check_url_safe(url: str, blocked: set[str] | None = None, resolver=_resolve) -> None:
+    """Refuse anything but a public http(s) page that is not on the blocked list.
+
+    Stops file:// and other schemes, odd ports, loopback, private, link-local and other
+    non-public addresses (also when a name resolves to one), and blocked domains.
+    A name could still resolve differently between this check and the request (DNS
+    rebinding); run check-contacts only on URLs you collected yourself.
+    """
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ("http", "https"):
+        raise UnsafeURL(f"only http and https pages are read, not '{parts.scheme or 'no scheme'}'")
+    host = parts.hostname
+    if not host:
+        raise UnsafeURL("no host in URL")
+    if parts.username or parts.password:
+        raise UnsafeURL("URLs with a user name or password are not read")
+    try:
+        port = parts.port
+    except ValueError:
+        raise UnsafeURL("bad port")
+    if port not in (None, 80, 443):
+        raise UnsafeURL(f"port {port} is not read")
+    if blocked and is_blocked(url, blocked):
+        raise UnsafeURL(f"{host_of(url)} is on the blocked-domain list")
+    try:
+        addrs = [ipaddress.ip_address(host)]
+    except ValueError:
+        try:
+            addrs = [ipaddress.ip_address(a.split("%", 1)[0]) for a in resolver(host)]
+        except OSError as exc:
+            raise UnsafeURL(f"could not resolve {host} ({exc})")
+    if not addrs or not all(a.is_global for a in addrs):
+        raise UnsafeURL(f"{host} is not a public internet address")
+
+
+class _SafeRedirects(urllib.request.HTTPRedirectHandler):
+    def __init__(self, blocked):
+        self.blocked = blocked
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        check_url_safe(newurl, self.blocked)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def fetch(url: str, timeout: int = 20, blocked: set[str] | None = None) -> str:
+    """Read one public page, re-checking every redirect. Reads at most 2 MB."""
+    blocked = load_blocked_domains() if blocked is None else blocked
+    check_url_safe(url, blocked)
+    opener = urllib.request.build_opener(_SafeRedirects(blocked))
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with opener.open(req, timeout=timeout) as resp:
         charset = resp.headers.get_content_charset() or "utf-8"
         return resp.read(2_000_000).decode(charset, errors="replace")
 
 
-def check_contacts(records: list[dict], sleep: float = 3.0, fetcher=fetch, robots=None) -> list[str]:
+def check_contacts(records: list[dict], sleep: float = 3.0, fetcher=fetch, robots=None,
+                   blocked: set[str] | None = None, resolver=_resolve) -> list[str]:
     """Set contact_check on each record by reading its contact_source_url once."""
     log: list[str] = []
-    robots = robots or (lambda u: robots_allowed(u, USER_AGENT))
+    blocked = load_blocked_domains() if blocked is None else blocked
+    robots = robots or (lambda u: robots_allowed(u))
     cache: dict[str, str | None] = {}
     for rec in records:
         r = normalise(rec)
@@ -604,6 +894,13 @@ def check_contacts(records: list[dict], sleep: float = 3.0, fetcher=fetch, robot
         if not (r["phones"] or r["emails"]) or not url:
             continue
         if url not in cache:
+            try:
+                check_url_safe(url, blocked, resolver)
+            except UnsafeURL as exc:
+                cache[url] = None
+                log.append(f"{r['company']}: refused {url} ({exc}); not checked")
+                rec["contact_check"] = "not checked"
+                continue
             try:
                 if not robots(url):
                     cache[url] = None
@@ -628,18 +925,26 @@ def check_contacts(records: list[dict], sleep: float = 3.0, fetcher=fetch, robot
 # --------------------------------------------------------------------------
 # robots.txt
 
-def robots_allowed(url: str, user_agent: str = "salesman-skill", robots_txt: str | None = None) -> bool:
+def robots_allowed(url: str, user_agent: str = USER_AGENT, robots_txt: str | None = None,
+                   timeout: int = 20) -> bool:
     """True if robots.txt allows user_agent to fetch url.
 
-    Pass robots_txt to check offline; otherwise robots.txt is fetched once.
+    Pass robots_txt to check offline. Otherwise robots.txt is read once, with a timeout,
+    through the same safety checks as check-contacts. As robotparser does, 401 or 403
+    means "disallow all" and any other 4xx means "no rules".
     """
     parts = urllib.parse.urlsplit(url)
     rp = urllib.robotparser.RobotFileParser()
     if robots_txt is None:
-        rp.set_url(f"{parts.scheme}://{parts.netloc}/robots.txt")
-        rp.read()
-    else:
-        rp.parse(robots_txt.splitlines())
+        try:
+            robots_txt = fetch(f"{parts.scheme}://{parts.netloc}/robots.txt", timeout=timeout)
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403):
+                return False
+            if 400 <= exc.code < 500:
+                return True
+            raise
+    rp.parse(robots_txt.splitlines())
     return rp.can_fetch(user_agent, url)
 
 
@@ -662,18 +967,21 @@ def main(argv: list[str] | None = None) -> int:
     v.add_argument("--before-review", action="store_true",
                    help="skip the head-reviewer rules (for the finder's own check)")
 
-    dd = sub.add_parser("dedupe", help="merge duplicate records into one JSON file for the head reviewer")
+    dd = sub.add_parser("dedupe", help="merge duplicates and write the head reviewer's copy, without finder notes")
     dd.add_argument("records")
     dd.add_argument("-o", "--out", required=True)
+    dd.add_argument("--notes-out", help="where to keep the finder's notes (default: <out>.finder-notes.json)")
 
     b = sub.add_parser("build", help="write the lead workbook")
     b.add_argument("records")
     b.add_argument("-o", "--out", required=True)
+    b.add_argument("--finder-notes", help="finder notes from dedupe, added back to the Notes column")
 
     d = sub.add_parser("diff", help="write only records not in an earlier workbook")
     d.add_argument("records")
     d.add_argument("--previous", required=True)
     d.add_argument("-o", "--out", required=True)
+    d.add_argument("--finder-notes", help="finder notes from dedupe, added back to the Notes column")
 
     c = sub.add_parser("check-contacts", help="check each contact appears on its cited page")
     c.add_argument("records")
@@ -682,13 +990,31 @@ def main(argv: list[str] | None = None) -> int:
 
     r = sub.add_parser("robots", help="check robots.txt for a URL")
     r.add_argument("url")
-    r.add_argument("--user-agent", default="salesman-skill")
+    r.add_argument("--user-agent", default=USER_AGENT)
 
     args = p.parse_args(argv)
+    try:
+        return _run(args)
+    except InputError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
 
+
+def write_json(path: str | Path, data) -> None:
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def _run(args) -> int:
     if args.cmd == "robots":
         try:
+            check_url_safe(args.url, load_blocked_domains())
             ok = robots_allowed(args.url, args.user_agent)
+        except UnsafeURL as exc:
+            print(f"refused: {exc}")
+            return 2
+        except InputError:
+            raise
         except Exception as exc:  # network or parse failure
             print(f"unknown: could not read robots.txt ({exc}); read gently or skip")
             return 2
@@ -696,12 +1022,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if ok else 1
 
     if args.cmd == "check-contacts":
-        data = json.loads(Path(args.records).read_text(encoding="utf-8"))
-        records = data if isinstance(data, list) else data["records"]
+        data = read_json(args.records)
+        records, _ = split_records(data)
         for line in check_contacts(records, sleep=args.sleep):
             print(line)
         if args.out:
-            Path(args.out).write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+            write_json(args.out, data)
             print(f"wrote {args.out}")
         return 0
 
@@ -710,7 +1036,8 @@ def main(argv: list[str] | None = None) -> int:
     errors, warnings = validate_all(records, require_review=not before_review)
     _print_findings(errors, warnings)
     if errors:
-        print(f"{len(errors)} error(s); nothing written." if args.cmd != "validate" else f"{len(errors)} error(s).", file=sys.stderr)
+        print(f"{len(errors)} error(s); nothing written." if args.cmd != "validate" else f"{len(errors)} error(s).",
+              file=sys.stderr)
         return 1
 
     if args.cmd == "validate":
@@ -718,17 +1045,25 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "dedupe":
-        rows = dedupe(records)
-        Path(args.out).write_text(json.dumps({"scope": scope, "records": rows}, indent=2, ensure_ascii=False),
-                                  encoding="utf-8")
-        print(f"wrote {args.out} ({len(records)} in, {len(rows)} out)")
+        rows, notes, removed = split_for_review(dedupe(records))
+        notes_out = args.notes_out or f"{args.out}.finder-notes.json"
+        write_json(args.out, {"scope": scope, "records": rows})
+        write_json(notes_out, notes)
+        print(f"wrote {args.out} ({len(records)} in, {len(rows)} out), finder notes kept apart in {notes_out}")
+        if removed:
+            print(f"removed {removed} verification field(s) the finder had filled in; only the head reviewer sets them")
         return 0
 
     if args.cmd == "build":
         rows = dedupe(records)
     else:
         rows = new_only(records, read_previous_keys(args.previous))
-    merged_errors, _ = validate_all(rows)
+    if args.finder_notes:
+        notes = read_json(args.finder_notes)
+        if not isinstance(notes, dict):
+            raise InputError(f"{args.finder_notes}: expected the finder-notes file written by dedupe")
+        rows = attach_notes(rows, notes)
+    merged_errors, _ = validate_all(rows, require_review=True)
     if merged_errors:
         _print_findings(merged_errors, [])
         print("Merged duplicates break the rules above; review them again. Nothing written.", file=sys.stderr)
@@ -736,7 +1071,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "build":
         counts = write_workbook(rows, args.out, scope)
     else:
-        counts = write_workbook(rows, args.out, scope, title_note=f"New records only, compared with {Path(args.previous).name}")
+        counts = write_workbook(rows, args.out, scope,
+                                title_note=f"New records only, compared with {Path(args.previous).name}")
     for name, n in counts.items():
         print(f"{name}: {n}")
     print(f"wrote {args.out} ({len(rows)} row(s))")

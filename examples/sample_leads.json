@@ -44,7 +44,11 @@
       "verification_status": "Partly verified",
       "verification_source_url": "https://www.example.org/supplier-list",
       "verified_on": "2026-12-03",
-      "verification_notes": "Brand supplier list names the factory with SMETA. SLCP is stated only on the company's own site."
+      "verification_notes": "Brand supplier list names the factory with SMETA. SLCP is stated only on the company's own site.",
+      "supplies_brands": [
+        "Placeholder Apparel Brand"
+      ],
+      "brand_link_source_url": "https://www.example.org/supplier-list"
     },
     {
       "kind": "factory",
@@ -82,6 +86,31 @@
       "contact_check": "found on page",
       "verification_status": "Claim only",
       "verified_on": "2026-12-03"
+    },
+    {
+      "kind": "factory",
+      "company": "Sample Weaving Mills",
+      "country": "Examplestan",
+      "city": "Demo Town",
+      "sector": "home textiles",
+      "standards": [
+        "ISO 9001"
+      ],
+      "claim_evidence": "Our quality management system is certified to ISO 9001.",
+      "claim_source_url": "https://weaving.example.net/quality",
+      "cert_expiry": "2027-05-15",
+      "cert_expiry_source_url": "https://www.example.org/certificate-register/sample-weaving",
+      "phones": [
+        "+00 0000 000002"
+      ],
+      "contact_source_url": "https://weaving.example.net/contact",
+      "website": "https://weaving.example.net",
+      "date_seen": "2026-12-01",
+      "contact_check": "found on page",
+      "verification_status": "Verified",
+      "verification_source_url": "https://www.example.org/certificate-register/sample-weaving",
+      "verified_on": "2026-12-03",
+      "verification_notes": "Certificate active on the issuing body's public register."
     },
     {
       "kind": "brand",

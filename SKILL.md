@@ -69,6 +69,18 @@ standard, combine these query shapes (adapt the language to the country):
 Run the plain queries and the named-source queries side by side. Search
 results are leads to check, not facts.
 
+For an industrial hub, get ready-made queries in English and the local
+language:
+
+```bash
+python3 scripts/salesman.py queries                 # list hubs
+python3 scripts/salesman.py queries --hub Tiruppur --standards "SMETA,SLCP"
+```
+
+Hubs live in `config/hubs.json` (Tiruppur, Surat, Noida, Agra, Dhaka,
+Jakarta, Bandung so far). The local-language terms need checking by native
+speakers; add or correct hubs there.
+
 ## 4. Check each candidate on a page the company controls
 
 A candidate becomes a record only when all of these hold:
@@ -103,6 +115,17 @@ reviewer. Minimum fields:
   `claim_source_url`, `date_seen`
 - brands: `kind`, `company`, `country`, `requirements`, `claim_source_url`,
   `date_seen`
+
+Optional sales fields, when public sources give them:
+
+- `cert_expiry` with `cert_expiry_source_url`: a certificate's expiry date from
+  a public register (for ISO, IAF CertSearch or the issuing body's checker).
+  The workbook marks it **Hot** when it expires in 3 to 6 months, the usual
+  window for booking the next audit.
+- `supplies_brands` with `brand_link_source_url`: brands that list the factory
+  on a published supplier list or Open Supply Hub. When a listed brand is also
+  in the file, the factory row shows what that brand requires, so your
+  outreach has real context.
 
 Then check and merge duplicates before the review:
 
@@ -177,6 +200,19 @@ python3 scripts/salesman.py build leads/reviewed.json -o leads/salesman-leads.xl
 ```
 
 The finder's notes return to the Notes column only now, after the review.
+
+Each lead sheet ends with follow-up columns for the user: Owner, Status (a
+drop-down), Last contact, Next step and Next follow-up. When you rebuild, add
+`--keep-followups leads/salesman-leads.xlsx` (the previous workbook) so that
+what the user typed there is carried over.
+
+To load the leads into a CRM the user runs:
+
+```bash
+python3 scripts/salesman.py export-csv leads/salesman-leads.xlsx -o leads/crm.csv
+```
+
+Rows marked "Do not contact" are left out.
 
 `validate` stops on errors (missing source, blocked domain, bad date, unknown
 standard) and lists warnings (free-mail address, no contact found). Fix errors

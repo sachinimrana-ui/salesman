@@ -96,7 +96,7 @@ def test_brand_needs_requirements():
 def test_dedupe_merges_same_company():
     records, _ = salesman.load_records(SAMPLE)
     rows = salesman.dedupe(records)
-    factories = [r for r in rows if r["kind"] == "factory" and r["country"] == "Examplestan"]
+    factories = [r for r in rows if r["kind"] == "factory" and r["company"].startswith("Example Garments")]
     assert len(factories) == 1
     assert factories[0]["standards"] == ["SMETA", "SLCP", "amfori BSCI"]
     assert factories[0]["date_seen"] == "2026-12-02"
@@ -110,7 +110,7 @@ def test_build_and_diff(tmp_path):
     records, scope = salesman.load_records(SAMPLE)
     out = tmp_path / "leads.xlsx"
     counts = salesman.write_workbook(salesman.dedupe(records), out, scope)
-    assert counts == {"Examplestan": 1, "Samplonia": 1, "Brands - Examplestan": 1}
+    assert counts == {"Examplestan": 2, "Samplonia": 1, "Brands - Examplestan": 1}
     wb = load_workbook(out)
     assert wb.sheetnames == ["About this file", "Examplestan", "Samplonia", "Brands - Examplestan", "Sources"]
 
@@ -226,7 +226,7 @@ def test_cli_dedupe(tmp_path):
     out = tmp_path / "r.json"
     assert salesman.main(["dedupe", str(SAMPLE), "-o", str(out)]) == 0
     records, _ = salesman.load_records(out)
-    assert len(records) == 3
+    assert len(records) == 4
 
 
 
@@ -459,3 +459,105 @@ def test_old_claims_are_flagged():
     _, warnings = salesman.validate_record(good_factory(cert_or_audit_date="2025-06"), BLOCKED, TODAY)
     assert not any("years old" in w for w in warnings)
     assert salesman.age_flag({"cert_or_audit_date": "2023"}, TODAY) == "Older than 2 years"
+
+
+
+# --- sales features (pull request 2) ------------------------------------------
+
+@pytest.mark.parametrize("expiry,flag", [
+    ("2026-12-01", "Expired: check status"),
+    ("2027-02-01", "Soon: under 3 months"),
+    ("2027-05-15", "Hot: 3 to 6 months"),
+    ("2027-12-01", ""),
+])
+def test_expiry_flag(expiry, flag):
+    r = {"cert_expiry": expiry, "cert_expiry_source_url": "https://example.org/reg"}
+    assert salesman.expiry_flag(r, TODAY) == flag
+
+
+def test_expiry_needs_a_public_source():
+    assert any("cert_expiry_source_url" in e for e in errors_of(good_factory(cert_expiry="2027-05-15")))
+    assert salesman.expiry_flag({"cert_expiry": "2027-05-15"}, TODAY) == ""
+    rec = good_factory(cert_expiry="2027-05-15", cert_expiry_source_url="https://www.sedex.com/x")
+    assert any("blocked domain" in e for e in errors_of(rec))
+
+
+def test_brand_links_need_a_source():
+    assert any("brand_link_source_url" in e for e in errors_of(good_factory(supplies_brands=["B"])))
+
+
+def test_brand_links_in_workbook(tmp_path):
+    from openpyxl import load_workbook
+
+    records, scope = salesman.load_records(SAMPLE)
+    out = tmp_path / "w.xlsx"
+    salesman.write_workbook(salesman.dedupe(records), out, scope, today=TODAY)
+    wb = load_workbook(out)
+    rows = {r["Company"]: r for _, r in salesman.iter_lead_rows(wb) if "Company" in r}
+    assert rows["Example Garments Pvt Ltd"]["What those brands require"] == \
+        "Placeholder Apparel Brand: SMETA; amfori BSCI"
+    assert rows["Sample Weaving Mills"]["Expiry priority"] == "Hot: 3 to 6 months"
+    brand = next(r for k, r in salesman.iter_lead_rows(wb) if k == "brand")
+    assert brand["Factories here that list them"] == "Example Garments Pvt Ltd"
+
+
+def test_followups_survive_a_rebuild(tmp_path):
+    from openpyxl import load_workbook
+
+    records, scope = salesman.load_records(SAMPLE)
+    first = tmp_path / "first.xlsx"
+    salesman.write_workbook(salesman.dedupe(records), first, scope)
+    wb = load_workbook(first)
+    ws = wb["Samplonia"]
+    header = [c.value for c in ws[1]]
+    ws.cell(row=2, column=header.index("Owner") + 1, value="Me")
+    ws.cell(row=2, column=header.index("Status") + 1, value="Contacted")
+    wb.save(first)
+
+    second = tmp_path / "second.xlsx"
+    salesman.write_workbook(salesman.dedupe(records), second, scope, followups=salesman.read_followups(first))
+    row = next(r for _, r in salesman.iter_lead_rows(load_workbook(second)) if r.get("Company") == "Sample Footwear Works")
+    assert row["Owner"] == "Me" and row["Status"] == "Contacted"
+
+
+def test_status_column_has_a_dropdown(tmp_path):
+    from openpyxl import load_workbook
+
+    records, scope = salesman.load_records(SAMPLE)
+    out = tmp_path / "w.xlsx"
+    salesman.write_workbook(salesman.dedupe(records), out, scope)
+    dv = load_workbook(out)["Samplonia"].data_validations.dataValidation
+    assert dv and "Do not contact" in dv[0].formula1
+
+
+def test_export_csv_skips_do_not_contact_and_neutralises_formulas(tmp_path):
+    import csv
+    from openpyxl import load_workbook
+
+    recs = [salesman.normalise(good_factory(company="=cmd()")), salesman.normalise(good_factory(company="Keep Me"))]
+    out = tmp_path / "w.xlsx"
+    salesman.write_workbook(recs, out)
+    wb = load_workbook(out)
+    ws = wb["Examplestan"]
+    header = [c.value for c in ws[1]]
+    for row in range(2, 4):
+        if ws.cell(row=row, column=1).value == "Keep Me":
+            ws.cell(row=row, column=header.index("Status") + 1, value="Do not contact")
+    wb.save(out)
+    csv_path = tmp_path / "crm" / "leads.csv"
+    written, skipped = salesman.export_csv(out, csv_path)
+    assert (written, skipped) == (1, 1)
+    rows = list(csv.DictReader(open(csv_path, encoding="utf-8-sig")))
+    assert rows[0]["Company"] == "'=cmd()"
+    assert salesman.export_csv(out, csv_path, include_do_not_contact=True) == (2, 0)
+
+
+def test_hub_queries():
+    qs = salesman.hub_queries("jakarta", ["SLCP"])
+    assert '"SLCP" garment manufacturer Jakarta' in qs
+    assert '"SLCP" pabrik garmen Jakarta' in qs
+    assert "audit sosial pabrik Jakarta" in qs
+    with pytest.raises(salesman.InputError):
+        salesman.hub_queries("Atlantis", ["SLCP"])
+    names = {h["name"] for h in salesman.load_hubs()}
+    assert {"Tiruppur", "Surat", "Dhaka", "Jakarta"} <= names

@@ -1,0 +1,13 @@
+{
+  "note": "Template. Copy this file to config/seller-profile.local.json and fill it in there; the .local file is ignored by git, so your details stay off any public copy of this repo. Outreach drafts claim only what is listed here. Leave a field empty rather than guess.",
+  "name": "",
+  "role": "",
+  "organisation": "",
+  "phone": "",
+  "website": "",
+  "services": [],
+  "regions": [],
+  "auditor_count": null,
+  "qualifications": [],
+  "accreditations": []
+}

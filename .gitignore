@@ -1,11 +1,13 @@
 # Lead data is personal data. Never commit it.
 leads/
 *.xlsx
+!examples/demo-workbook.xlsx
 *.xls
 *.csv
 *.json
 !examples/sample_leads.json
 !config/*.json
+!evals/evals.json
 
 # Python
 __pycache__/
@@ -13,3 +15,6 @@ __pycache__/
 .pytest_cache/
 .venv/
 dist/
+
+# Your own seller details stay private.
+config/seller-profile.local.json

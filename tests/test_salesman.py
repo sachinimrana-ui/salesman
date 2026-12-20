@@ -79,8 +79,8 @@ def test_unknown_standard_is_refused():
 
 
 def test_standard_spellings_are_mapped():
-    r = salesman.normalise(good_factory(standards=["sedex", "BSCI", "slcp", "SMETA"]))
-    assert r["standards"] == ["SMETA", "amfori BSCI", "SLCP"]
+    r = salesman.normalise(good_factory(standards=["sedex", "BSCI", "slcp", "SMETA", "smeta 4 pillar"]))
+    assert r["standards"] == ["Sedex member", "amfori BSCI", "SLCP", "SMETA (scope unknown)", "SMETA 4-pillar"]
 
 
 def test_future_date_is_refused():
@@ -98,7 +98,7 @@ def test_dedupe_merges_same_company():
     rows = salesman.dedupe(records)
     factories = [r for r in rows if r["kind"] == "factory" and r["company"].startswith("Example Garments")]
     assert len(factories) == 1
-    assert factories[0]["standards"] == ["SMETA", "SLCP", "amfori BSCI"]
+    assert factories[0]["standards"] == ["SMETA 4-pillar", "SLCP", "amfori BSCI"]
     assert factories[0]["date_seen"] == "2026-12-02"
     assert factories[0]["verification_status"] == "Claim only"
     assert "review again" in factories[0]["verification_notes"]
@@ -112,7 +112,8 @@ def test_build_and_diff(tmp_path):
     counts = salesman.write_workbook(salesman.dedupe(records), out, scope)
     assert counts == {"Examplestan": 2, "Samplonia": 1, "Brands - Examplestan": 1}
     wb = load_workbook(out)
-    assert wb.sheetnames == ["About this file", "Examplestan", "Samplonia", "Brands - Examplestan", "Sources"]
+    assert wb.sheetnames == ["About this file", "Call list", "Examplestan", "Samplonia", "Brands - Examplestan",
+                             "Sources"]
 
     prev = salesman.read_previous_keys(out)
     assert salesman.new_only(records, prev) == []
@@ -455,10 +456,9 @@ def test_finder_notes_come_back_in_the_workbook(tmp_path):
 
 def test_old_claims_are_flagged():
     _, warnings = salesman.validate_record(good_factory(cert_or_audit_date="2024-06"), BLOCKED, TODAY)
-    assert any("more than 2 years old" in w for w in warnings)
+    assert any("usual cycles old" in w for w in warnings)
     _, warnings = salesman.validate_record(good_factory(cert_or_audit_date="2025-06"), BLOCKED, TODAY)
-    assert not any("years old" in w for w in warnings)
-    assert salesman.age_flag({"cert_or_audit_date": "2023"}, TODAY) == "Older than 2 years"
+    assert not any("usual cycles old" in w for w in warnings)
 
 
 
@@ -483,7 +483,8 @@ def test_expiry_needs_a_public_source():
 
 
 def test_brand_links_need_a_source():
-    assert any("brand_link_source_url" in e for e in errors_of(good_factory(supplies_brands=["B"])))
+    assert any("listed_by_buyers_source_url" in e for e in errors_of(good_factory(supplies_brands=["B"])))
+    assert any("listed_by_buyers_source_url" in e for e in errors_of(good_factory(listed_by_buyers=["B"])))
 
 
 def test_brand_links_in_workbook(tmp_path):
@@ -494,8 +495,8 @@ def test_brand_links_in_workbook(tmp_path):
     salesman.write_workbook(salesman.dedupe(records), out, scope, today=TODAY)
     wb = load_workbook(out)
     rows = {r["Company"]: r for _, r in salesman.iter_lead_rows(wb) if "Company" in r}
-    assert rows["Example Garments Pvt Ltd"]["What those brands require"] == \
-        "Placeholder Apparel Brand: SMETA; amfori BSCI"
+    assert rows["Example Garments Pvt Ltd"]["What those buyers require"] == \
+        "Placeholder Apparel Brand: SMETA 4-pillar; amfori BSCI"
     assert rows["Sample Weaving Mills"]["Expiry priority"] == "Hot: 3 to 6 months"
     brand = next(r for k, r in salesman.iter_lead_rows(wb) if k == "brand")
     assert brand["Factories here that list them"] == "Example Garments Pvt Ltd"
@@ -549,6 +550,8 @@ def test_export_csv_skips_do_not_contact_and_neutralises_formulas(tmp_path):
     assert (written, skipped) == (1, 1)
     rows = list(csv.DictReader(open(csv_path, encoding="utf-8-sig")))
     assert rows[0]["Company"] == "'=cmd()"
+    assert salesman.csv_safe("+91 98765 43210") == "+91 98765 43210"
+    assert salesman.csv_safe("+cmd|' /C calc'!A0").startswith("'")
     assert salesman.export_csv(out, csv_path, include_do_not_contact=True) == (2, 0)
 
 
@@ -561,3 +564,397 @@ def test_hub_queries():
         salesman.hub_queries("Atlantis", ["SLCP"])
     names = {h["name"] for h in salesman.load_hubs()}
     assert {"Tiruppur", "Surat", "Dhaka", "Jakarta"} <= names
+
+
+
+# --- scoring, cross-sell, drafts and pipeline (pull request 3) ----------------
+
+def test_cross_sell_flag():
+    assert salesman.cross_sell(salesman.normalise(good_factory(standards=["ISO 9001"])))
+    assert salesman.cross_sell(salesman.normalise(good_factory(standards=["WRAP", "ISO 14001"])))
+    assert not salesman.cross_sell(salesman.normalise(good_factory(standards=["ISO 9001", "SMETA"])))
+    assert not salesman.cross_sell(salesman.normalise(good_factory(standards=["ISO 14001"])))
+
+
+def test_lead_score_parts():
+    hot = salesman.normalise(good_factory(
+        standards=["ISO 9001"], verification_status="Verified", website="https://w.example.com",
+        verification_source_url="https://reg.example.org/x", verified_on="2026-12-02",
+        cert_or_audit_date="2026-06", cert_expiry="2027-05-15", cert_expiry_source_url="https://reg.example.org/x"))
+    score, why = salesman.lead_score(hot, TODAY)
+    assert score == 90 and "ISO 9001 renewal current +10" in why and "expiry Hot +30" in why and "cross-sell +10" in why
+    plain = salesman.normalise(good_factory())
+    assert salesman.lead_score(plain, TODAY) == (25, "Claim only +20; no renewal date +5")
+    old = salesman.normalise(good_factory(cert_or_audit_date="2023", date_seen="2025-06-01"))
+    assert salesman.lead_score(old, TODAY)[0] == 15
+    bad = salesman.normalise(good_factory(verification_status="Could not confirm", verification_notes="x"))
+    assert salesman.lead_score(bad, TODAY)[0] == 0
+
+
+def test_rows_sorted_by_score(tmp_path):
+    from openpyxl import load_workbook
+
+    records, scope = salesman.load_records(SAMPLE)
+    out = tmp_path / "w.xlsx"
+    salesman.write_workbook(salesman.dedupe(records), out, scope, today=TODAY)
+    ws = load_workbook(out)["Examplestan"]
+    scores = [r[2] for r in ws.iter_rows(min_row=2, values_only=True)]
+    assert scores == sorted(scores, reverse=True)
+    assert ws["A2"].value == "Sample Weaving Mills"
+
+
+def test_outreach_drafts_are_drafts_only(tmp_path):
+    from openpyxl import load_workbook
+
+    records, scope = salesman.load_records(SAMPLE)
+    out = tmp_path / "w.xlsx"
+    salesman.write_workbook(salesman.dedupe(records), out, scope, today=TODAY)
+    rows = {(r.get("Company") or r.get("Brand / buyer")): r for _, r in salesman.iter_lead_rows(load_workbook(out))}
+    draft = rows["Sample Weaving Mills"]["Outreach draft (edit, then send it yourself)"]
+    assert draft.startswith("Subject: SMETA or SLCP audit support for Sample Weaving Mills")
+    assert "[your name]" in draft and "won't contact you again" in draft
+    assert "SMETA 4-pillar; amfori BSCI" in rows["Example Garments Pvt Ltd"]["Outreach draft (edit, then send it yourself)"]
+    assert rows["Placeholder Apparel Brand"]["Outreach draft (edit, then send it yourself)"].startswith(
+        "Subject: Social audit capacity in Examplestan")
+    bad = salesman.normalise(good_factory(verification_status="Could not confirm", verification_notes="x"))
+    assert salesman.outreach_draft(bad, salesman.link_context([bad])).startswith("No draft")
+
+
+def test_script_has_no_sending_code():
+    src = (ROOT / "scripts" / "salesman.py").read_text()
+    for needle in ("smtplib", "sendmail", "send_message", "mailto_send", "twilio", "requests.post"):
+        assert needle not in src
+
+
+def test_pipeline_two_steps(tmp_path):
+    out_dir = tmp_path / "leads"
+    finder = tmp_path / "found.json"
+    records, scope = salesman.load_records(SAMPLE)
+    finder.write_text(json.dumps({"scope": scope, "records": [
+        {k: v for k, v in r.items() if k not in salesman.REVIEWER_FIELDS} for r in records]}))
+
+    assert salesman.main(["pipeline", str(finder), "--out-dir", str(out_dir)]) == 0
+    review = out_dir / "for-review.json"
+    assert review.exists() and (out_dir / "for-review.json.finder-notes.json").exists()
+
+    # stand-in for the head reviewer
+    verdicts = {salesman.name_key(salesman.normalise(r)): r for r in salesman.dedupe(records)}
+    data = json.loads(review.read_text())
+    for r in data["records"]:
+        for k in salesman.REVIEWER_FIELDS:
+            if verdicts[salesman.name_key(r)].get(k):
+                r[k] = verdicts[salesman.name_key(r)][k]
+    reviewed = out_dir / "reviewed.json"
+    reviewed.write_text(json.dumps(data))
+
+    assert salesman.main(["pipeline", str(reviewed), "--out-dir", str(out_dir)]) == 0
+    assert (out_dir / "salesman-leads.xlsx").exists() and (out_dir / "crm.csv").exists()
+    assert not (out_dir / "new-leads.xlsx").exists()
+
+    # second finish run keeps a backup and writes the new-leads file
+    assert salesman.main(["pipeline", str(reviewed), "--out-dir", str(out_dir)]) == 0
+    assert (out_dir / "salesman-leads.previous.xlsx").exists()
+    assert (out_dir / "new-leads.xlsx").exists()
+
+
+
+# --- sales review and workflow items (pull request 3) -------------------------
+
+def test_sedex_membership_is_not_an_audit():
+    r = salesman.normalise(good_factory(standards=["Sedex member", "ISO 9001"]))
+    assert r["standards"] == ["Sedex member", "ISO 9001"]
+    assert "no SMETA or SLCP audit published" in salesman.cross_sell(r)
+    assert not salesman.cross_sell(salesman.normalise(good_factory(standards=["ISO 9001", "SMETA 2-pillar"])))
+
+
+@pytest.mark.parametrize("std,date,window", [
+    ("SLCP", "2026-06", "current"),
+    ("SLCP", "2026-02", "coming up"),
+    ("SLCP", "2025-06", "due"),
+    ("SLCP", "2024-06", "lapsed"),
+    ("ISO 9001", "2025-06", "current"),
+    ("ISO 9001", "2024-01", "coming up"),
+    ("ISO 9001", "2023-06", "due"),
+])
+def test_renewal_windows(std, date, window):
+    r = salesman.normalise(good_factory(standards=[std], cert_or_audit_date=date))
+    assert salesman.renewal_windows(r, TODAY)[0][1] == window
+
+
+def test_sedex_member_has_no_renewal_cycle():
+    r = salesman.normalise(good_factory(standards=["Sedex member"], cert_or_audit_date="2025-01"))
+    assert salesman.renewal_windows(r, TODAY) == []
+
+
+def test_renewal_due_ranks_above_current():
+    due = salesman.normalise(good_factory(standards=["SLCP"], cert_or_audit_date="2025-06"))
+    current = salesman.normalise(good_factory(standards=["SLCP"], cert_or_audit_date="2026-10"))
+    assert salesman.lead_score(due, TODAY)[0] > salesman.lead_score(current, TODAY)[0]
+
+
+def test_buyer_types_and_listed_by_buyers():
+    brand = {"kind": "brand", "company": "Hub Buying House", "country": "X", "requirements": "SMETA",
+             "claim_source_url": "https://example.org/a", "date_seen": "2026-12-01",
+             "verification_status": "Claim only", "buyer_type": "buying house"}
+    assert errors_of(brand) == []
+    assert any("buyer_type" in e for e in errors_of({**brand, "buyer_type": "agent"}))
+    fac = salesman.normalise(good_factory(listed_by_buyers=["Hub Buying House"],
+                                          listed_by_buyers_source_url="https://example.org/list"))
+    ctx = salesman.link_context([fac, salesman.normalise(brand)])
+    assert salesman.brand_links(fac, ctx) == "Hub Buying House: SMETA"
+
+
+def test_trigger_rules():
+    job = dict(trigger_type="compliance hiring", trigger_detail="Compliance Manager",
+               trigger_date="2026-12-01", website="https://garments.example.com")
+    assert errors_of(good_factory(**job, trigger_source_url="https://garments.example.com/careers")) == []
+    assert any("own careers page" in e for e in
+               errors_of(good_factory(**job, trigger_source_url="https://careers.example.org/job/1")))
+    assert any("blocked domain" in e for e in
+               errors_of(good_factory(**job, trigger_source_url="https://www.indeed.com/viewjob?jk=1")))
+    assert any("trigger_source_url" in e for e in errors_of(good_factory(trigger_type="new supplier listing")))
+    assert any("brand records" in e for e in errors_of(good_factory(
+        trigger_type="buyer mandate", trigger_source_url="https://example.org/p", trigger_date="2026-12-01")))
+    fresh = salesman.normalise(good_factory(trigger_type="new supplier listing", trigger_date="2026-11-15",
+                                            trigger_source_url="https://example.org/list"))
+    assert "buying trigger +15" in salesman.lead_score(fresh, TODAY)[1]
+
+
+def test_new_supplier_candidates(tmp_path):
+    old = tmp_path / "old.csv"
+    new = tmp_path / "new.csv"
+    old.write_text("Facility Name,Country,Address\nAlpha Mills,Examplestan,1 Road\n")
+    new.write_text("Facility Name,Country,Address\nAlpha Mills Ltd,Examplestan,1 Road\nBeta Knits,Examplestan,2 Road\n")
+    out = tmp_path / "found" / "new.json"
+    assert salesman.main(["new-suppliers", "--old", str(old), "--new", str(new), "--buyer", "Placeholder Brand",
+                          "--source-url", "https://example.org/suppliers", "--date", "2026-12-15",
+                          "-o", str(out)]) == 0
+    found = json.loads(out.read_text())["candidates"]
+    assert [c["company"] for c in found] == ["Beta Knits"]
+    assert found[0]["trigger_type"] == "new supplier listing"
+    assert salesman.main(["new-suppliers", "--old", str(old), "--new", str(new), "--buyer", "B",
+                          "--source-url", "https://www.linkedin.com/x", "-o", str(out)]) == 1
+
+
+def test_diff_flags_new_and_newly_due_and_skips_do_not_contact(tmp_path):
+    from openpyxl import load_workbook
+
+    a = good_factory(company="Old Due", standards=["SLCP"], cert_or_audit_date="2025-06")
+    b = good_factory(company="Old Quiet", standards=["SLCP"], cert_or_audit_date="2026-10")
+    c = good_factory(company="Opted Out", standards=["SLCP"], cert_or_audit_date="2025-06")
+    prev_path = tmp_path / "prev.xlsx"
+    salesman.write_workbook([salesman.normalise(r) for r in (a, b, c)], prev_path,
+                            today=dt.date(2026, 3, 1))  # back then, nothing was due yet
+    wb = load_workbook(prev_path)
+    ws = wb["Examplestan"]
+    header = [cell.value for cell in ws[1]]
+    for row in range(2, 5):
+        if ws.cell(row=row, column=1).value == "Opted Out":
+            ws.cell(row=row, column=header.index("Status") + 1, value="Do not contact")
+    wb.save(prev_path)
+
+    d = good_factory(company="Brand New", standards=["SLCP"])
+    rows = salesman.diff_rows([a, b, c, d], salesman.read_previous(prev_path), TODAY)
+    changes = {r["company"]: r["_change"] for r in rows}
+    assert changes == {"Old Due": "Renewal newly due", "Brand New": "New lead"}
+
+
+def test_recheck(tmp_path, capsys):
+    recs = [good_factory(company="Due Co", standards=["SLCP"], cert_or_audit_date="2025-06"),
+            good_factory(company="Fine Co", standards=["SLCP"], cert_or_audit_date="2026-10")]
+    rows = salesman.recheck_rows(recs, TODAY)
+    assert [r["company"] for r in rows] == ["Due Co"]
+    assert "SLCP renewal due" in rows[0]["_change"]
+
+
+def test_checkpoint_resume(tmp_path):
+    log = tmp_path / "run.jsonl"
+    rec = tmp_path / "rec.json"
+    rec.write_text(json.dumps([good_factory(company="A"), good_factory(company="B")]))
+    assert salesman.main(["checkpoint", str(log), "--add", str(rec)]) == 0
+    assert salesman.main(["checkpoint", str(log), "--query", '"SLCP" garment factory Jakarta']) == 0
+    rec.write_text(json.dumps(good_factory(company="A", city="Updated City")))
+    salesman.main(["checkpoint", str(log), "--add", str(rec)])
+    with open(log, "a") as fh:
+        fh.write("{broken line\n")
+    records, queries, bad = salesman.checkpoint_read(log)
+    assert sorted(r["company"] for r in records) == ["A", "B"]
+    assert next(r for r in records if r["company"] == "A")["city"] == "Updated City"
+    assert queries == ['"SLCP" garment factory Jakarta'] and bad == 1
+    out = tmp_path / "export.json"
+    assert salesman.main(["checkpoint", str(log), "--export", str(out)]) == 0
+    assert len(json.loads(out.read_text())) == 2
+
+
+def test_crm_presets(tmp_path):
+    import csv
+
+    records, scope = salesman.load_records(SAMPLE)
+    book = tmp_path / "w.xlsx"
+    salesman.write_workbook(salesman.dedupe(records), book, scope, today=TODAY, profile={})
+    hub = tmp_path / "hubspot.csv"
+    salesman.export_csv(book, hub, preset="hubspot")
+    rows = list(csv.DictReader(open(hub, encoding="utf-8-sig")))
+    weaving = next(r for r in rows if r["Name"] == "Sample Weaving Mills")
+    assert weaving["Company domain name"] == "weaving.example.net"
+    assert weaving["Phone Number"] == "+000000000002"
+    pipe = tmp_path / "pipedrive.csv"
+    salesman.export_csv(book, pipe, preset="pipedrive")
+    rows = list(csv.DictReader(open(pipe, encoding="utf-8-sig")))
+    garments = next(r for r in rows if r["Organization name"] == "Example Garments Pvt Ltd")
+    assert garments["Person name"] == "A. Placeholder" and garments["Person email"] == "compliance@example.com"
+    assert all(r["Organization name"] for r in rows)
+    with pytest.raises(salesman.InputError):
+        salesman.export_csv(book, pipe, preset="salesforce")
+
+
+def test_seller_profile_limits_claims(tmp_path):
+    rec = salesman.normalise(good_factory(sector="apparel"))
+    ctx = salesman.link_context([rec])
+    blank = salesman.outreach_draft(rec, ctx, TODAY, profile={})
+    assert "[your name]" in blank and "credentials" not in blank and "APSCA" not in blank
+    prof = tmp_path / "p.json"
+    prof.write_text(json.dumps({"name": "Pat Example", "organisation": "Example Audits", "services": ["SMETA audits"],
+                                "qualifications": ["Two lead auditors"], "accreditations": []}))
+    profile = salesman.load_seller_profile(prof)
+    filled = salesman.outreach_draft(rec, ctx, TODAY, profile=profile)
+    assert "Pat Example" in filled and "Our credentials: Two lead auditors." in filled
+    prof.write_text(json.dumps({"auditor_count": "twenty"}))
+    with pytest.raises(salesman.InputError):
+        salesman.load_seller_profile(prof)
+
+
+def test_committed_seller_profile_is_blank():
+    data = json.loads((ROOT / "config" / "seller-profile.json").read_text())
+    assert all(not data[k] for k in ("name", "role", "organisation", "phone", "website", "services", "regions",
+                                     "qualifications", "accreditations", "auditor_count"))
+
+
+def test_review_method_on_about_sheet(tmp_path):
+    from openpyxl import load_workbook
+
+    out = tmp_path / "w.xlsx"
+    salesman.write_workbook([salesman.normalise(good_factory())], out, {"review_method": "self-review"}, profile={})
+    about = {r[0]: r[1] for r in load_workbook(out)["About this file"].iter_rows(values_only=True)}
+    assert about["Head review"].startswith("Self-review")
+    salesman.write_workbook([salesman.normalise(good_factory())], out, {}, profile={})
+    about = {r[0]: r[1] for r in load_workbook(out)["About this file"].iter_rows(values_only=True)}
+    assert about["Head review"].startswith("Not stated")
+
+
+def test_demo_workbook_is_current_and_made_up(tmp_path):
+    from openpyxl import load_workbook
+
+    fresh = tmp_path / "demo.xlsx"
+    salesman.build_demo(fresh)
+    committed, rebuilt = load_workbook(salesman.DEMO_FILE), load_workbook(fresh)
+    assert committed.sheetnames == rebuilt.sheetnames
+    for name in committed.sheetnames:
+        assert [list(r) for r in committed[name].iter_rows(values_only=True)] == \
+               [list(r) for r in rebuilt[name].iter_rows(values_only=True)], name
+    text = " ".join(str(c) for ws in committed for row in ws.iter_rows(values_only=True) for c in row if c)
+    assert "example." in text and "@gmail" not in text
+
+
+def test_evals_file():
+    data = json.loads((ROOT / "evals" / "evals.json").read_text())
+    assert data["skill_name"] == "salesman"
+    ids = [e["id"] for e in data["evals"]]
+    assert len(ids) == len(set(ids)) >= 9
+    for e in data["evals"]:
+        assert e["prompt"] and e["expectations"]
+        for f in e["files"]:
+            assert (ROOT / f).exists(), f
+
+
+
+# --- Monday call list items ----------------------------------------------------
+
+def call_list(path):
+    from openpyxl import load_workbook
+    ws = load_workbook(path)["Call list"]
+    header = [c.value for c in ws[1]]
+    return [dict(zip(header, r)) for r in ws.iter_rows(min_row=2, values_only=True)]
+
+
+def test_call_list_skips_pipeline_and_unconfirmed(tmp_path):
+    recs = [salesman.normalise(good_factory(company=f"F{i}", emails=[f"a{i}@example.com"],
+                                            contact_source_url="https://example.com/c", contact_check="found on page",
+                                            standards=["SLCP"], cert_or_audit_date="2025-06"))
+            for i in range(12)]
+    recs.append(salesman.normalise(good_factory(company="Unsure", verification_status="Could not confirm",
+                                                verification_notes="x", emails=["u@example.com"],
+                                                contact_source_url="https://example.com/c")))
+    key = salesman.name_key(recs[0])
+    out = tmp_path / "w.xlsx"
+    salesman.write_workbook(recs, out, today=TODAY, profile={}, followups={key: {"Status": "Won"}})
+    rows = call_list(out)
+    names = [r["Company"] for r in rows]
+    assert len(rows) == 10 and "F0" not in names and "Unsure" not in names
+    assert rows[0]["Why now"].startswith("Estimate from public dates: SLCP renewal due")
+
+
+def test_quote_ready_fields_and_whatsapp(tmp_path):
+    rec = salesman.normalise(good_factory(company="Quote Co", worker_count="250-500", product_type="knitted tops",
+                                          standards=["SMETA 4-pillar"], phones=["+00 0000 000005"],
+                                          contact_person="R. Example", contact_role="Compliance Manager",
+                                          contact_source_url="https://example.com/c", contact_check="found on page"))
+    out = tmp_path / "w.xlsx"
+    salesman.write_workbook([rec], out, today=TODAY, profile={})
+    row = call_list(out)[0]
+    assert row["Workers (as published)"] == "250-500" and row["Products (as published)"] == "knitted tops"
+    assert row["Scope (as published)"] == "SMETA 4-pillar"
+    assert row["Best contact (as published)"].startswith("R. Example (Compliance Manager)")
+    assert "won't message again" in row["WhatsApp draft (edit, then send it yourself)"]
+    assert salesman.whatsapp_draft(salesman.normalise(good_factory()), TODAY, {}) == ""  # no phone, no draft
+
+
+def test_check_emails_uses_dns_only():
+    recs = [good_factory(company="A", emails=["x@live.example.com"]),
+            good_factory(company="B", emails=["y@gone.example.com"]),
+            good_factory(company="C", emails=["z@gmail.com"]),
+            good_factory(company="D", emails=["not-an-email"])]
+    answers = {"live.example.com": "mail server found", "gone.example.com": "domain not found"}
+    log = salesman.check_emails(recs, lookup=lambda d: answers[d])
+    assert [r["email_check"] for r in recs] == ["mail server found", "domain not found", "free-mail provider",
+                                                "not checked"]
+    assert any("not a valid address" in line for line in log)
+    _, warnings = salesman.validate_record(recs[1], BLOCKED, TODAY)
+    assert any("will bounce" in w for w in warnings)
+
+
+def test_dead_email_left_out_of_best_contact():
+    r = salesman.normalise(good_factory(emails=["a@gone.example.com"], email_check="domain not found",
+                                        phones=["+00 0000 000009"], contact_source_url="https://example.com/c"))
+    assert salesman.best_contact(r) == "+00 0000 000009"
+
+
+def test_weekly_signals_only(tmp_path):
+    a = good_factory(company="Known", standards=["SLCP"], cert_or_audit_date="2026-10")
+    pitched = good_factory(company="Pitched Co", standards=["SLCP"], cert_or_audit_date="2025-06")
+    prev = tmp_path / "prev.xlsx"
+    salesman.write_workbook([salesman.normalise(r) for r in (a, pitched)], prev, today=dt.date(2026, 3, 1),
+                            followups={salesman.name_key(salesman.normalise(pitched)): {"Status": "Pitched"}})
+    seen = salesman.read_previous(prev)
+    newly_listed = good_factory(company="Known", standards=["SLCP"], cert_or_audit_date="2026-10",
+                                listed_by_buyers=["Buyer B"], listed_by_buyers_source_url="https://example.org/l")
+    fresh_new = good_factory(company="Fresh", trigger_type="new supplier listing", trigger_date="2026-12-10",
+                             trigger_source_url="https://example.org/l", listed_by_buyers=["Buyer B"],
+                             listed_by_buyers_source_url="https://example.org/l")
+    plain_new = good_factory(company="Plain New")
+    rows = salesman.diff_rows([newly_listed, pitched, fresh_new, plain_new], seen, TODAY, only_signals=True)
+    assert {r["company"]: r["_change"] for r in rows} == {
+        "Known": "New buyer listing: Buyer B", "Fresh": "New buyer listing: Buyer B"}
+
+
+def test_amfori_only_factory_is_a_cross_sell():
+    r = salesman.normalise(good_factory(standards=["amfori BSCI"]))
+    assert "combined audits ended" in salesman.cross_sell(r)
+
+
+def test_market_rules_have_sources():
+    rules = json.loads((ROOT / "config" / "market_rules.json").read_text())["rules"]
+    for rule in rules:
+        assert rule["source_url"].startswith("https://") and rule["checked_on"]
+    text = json.dumps(rules).lower()
+    assert "per man-day" not in text and "$" not in text  # no competitor pricing

@@ -14,7 +14,10 @@ one company.
 | `city` | text | no | City or industrial area. |
 | `state` | text | no | State or province. |
 | `sector` | text | no | For example apparel, footwear, leather, home textiles. |
-| `standards` | list of text | factories: yes | Standards the company publicly claims. Allowed values are in `ALLOWED_STANDARDS` in `scripts/salesman.py` (case-insensitive, common spellings mapped). |
+| `standards` | list of text | factories: yes | Standards the company publicly claims. Allowed values are in `ALLOWED_STANDARDS` in `scripts/salesman.py` (case-insensitive, common spellings mapped). `Sedex member` is platform membership, not an audit. SMETA is `SMETA 2-pillar`, `SMETA 4-pillar` or `SMETA (scope unknown)`. |
+| `buyer_type` | `brand`, `retailer`, `buying house`, `sourcing office` | no | Buyer records only. |
+| `product_type` | text | no | Products, as the company publishes them. |
+| `worker_count` | text | no | Workforce size as published (for example "250-500"). Never estimated. |
 | `requirements` | text | brands: yes | What the brand asks of suppliers, in your words (for example "SMETA 4-pillar or amfori BSCI for tier 1"). |
 | `claim_evidence` | text, at most 25 words | factories: yes | Short quote showing the claim. |
 | `claim_source_url` | URL | yes | Page that shows the claim or requirement. |
@@ -30,13 +33,21 @@ one company.
 | `notes` | text | no | Anything a reader should know: doubts, old claims, "published by company as contact". |
 | `cert_expiry` | `YYYY-MM-DD` | no | Certificate expiry date from a public register or the certificate itself. |
 | `cert_expiry_source_url` | URL | if `cert_expiry` is given | Where the expiry date was seen. |
-| `supplies_brands` | list of text | no | Brands that publicly list the factory as a supplier. Factories only. |
-| `brand_link_source_url` | URL | if `supplies_brands` is given | The brand supplier list or Open Supply Hub page that shows the link. |
+| `listed_by_buyers` | list of text | no | Brands, retailers or buying houses that publicly list the factory as a supplier. Factories only. (`supplies_brands` is still accepted.) |
+| `listed_by_buyers_source_url` | URL | if `listed_by_buyers` is given | The buyer's published supplier list or Open Supply Hub page that shows the link. (`brand_link_source_url` is still accepted.) |
+| `trigger_type` | `new supplier listing`, `compliance hiring`, `buyer mandate` | no | A public sign of fresh audit demand. See SKILL.md section 3. |
+| `trigger_detail` | text | no | One line, for example "newly listed by Buyer B". |
+| `trigger_source_url` | URL | with a trigger | A compliance-hiring trigger must be on the company's own website. |
+| `trigger_date` | `YYYY-MM-DD` | with a trigger | When the signal was seen. |
+| `email_check` | `mail server found`, `no mail server found`, `domain not found`, `free-mail provider`, `not checked` | no | Set by `check-emails` (DNS only). |
 | `contact_check` | `found on page`, `not found`, `not checked` | if phones or emails are given | Whether every phone and email appears on `contact_source_url`. Set by `check-contacts` or the reviewer. |
 | `verification_status` | `Verified`, `Partly verified`, `Claim only`, `Could not confirm` | yes | The head reviewer's verdict. See SKILL.md section 6. |
 | `verification_source_url` | URL | for Verified and Partly verified | The independent source the reviewer checked (for example IAF CertSearch, a brand supplier list, Open Supply Hub). For Verified it must not be the company's own site. |
 | `verified_on` | `YYYY-MM-DD` | for Verified and Partly verified | Date of the review. |
 | `verification_notes` | text | for Partly verified and Could not confirm | What could not be confirmed, and why. |
+
+Put `review_method` (`separate agent` or `self-review`) in the file's `scope`
+object after the head review. The workbook's About sheet reports it.
 
 ## Example
 

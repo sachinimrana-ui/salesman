@@ -1,0 +1,47 @@
+{
+  "note": "Scheme and regulation changes that affect audit demand, each checked on the scheme owner's or regulator's own website. Recheck before relying on them; add the source and the date you checked for every change.",
+  "rules": [
+    {
+      "topic": "WRAP certificates are annual",
+      "detail": "WRAP stopped issuing two-year (Platinum) certificates on 1 March 2026; new certificates are annual. Existing Platinum certificates stay valid until they expire.",
+      "source_url": "https://wrapcompliance.org/en/update-to-wrap-certification-program/",
+      "checked_on": "2026-12-20",
+      "used_for": "WRAP renewal cycle of 12 months in config/renewal_cycles.json"
+    },
+    {
+      "topic": "amfori ended combined audits",
+      "detail": "From 1 December 2025 amfori discontinued audits combined with other schemes and returned to single-scheme audits.",
+      "source_url": "https://www.amfori.org/news/amfori-discontinues-combined-social-audits-to-strengthen-audit-integrity/",
+      "checked_on": "2026-12-20",
+      "used_for": "Cross-sell flag for factories that publish amfori BSCI but no SMETA or SLCP"
+    },
+    {
+      "topic": "SA8000:2026 published",
+      "detail": "SAI made SA8000:2026 available on 1 January 2026. Transition dates are on SAI's own transition pages and were not checked here.",
+      "source_url": "https://sa-intl.org/now-available-sa80002026/",
+      "checked_on": "2026-12-20",
+      "used_for": "Information only"
+    },
+    {
+      "topic": "SLCP CAF v2.0 launched",
+      "detail": "SLCP launched version 2.0 of its Converged Assessment Framework on 9 December 2026; facilities answer about 30 per cent fewer questions. When v2.0 becomes the version used for every verification was not confirmed.",
+      "source_url": "https://slconvergence.org/updates/slcp-launches-caf-v20-making-social-assessments-simpler-for-smaller-facilities",
+      "checked_on": "2026-12-20",
+      "used_for": "Information only"
+    },
+    {
+      "topic": "SMETA 7.0 announced",
+      "detail": "Sedex has announced SMETA 7.0, including Workplace Requirements and 'Collaborative Action Required' findings. Sedex's page gives no launch or mandatory date.",
+      "source_url": "https://www.sedex.com/blog/elevating-supply-chain-sustainability-with-smeta-7-0/",
+      "checked_on": "2026-12-20",
+      "used_for": "Information only"
+    },
+    {
+      "topic": "EU Forced Labour Regulation",
+      "detail": "From 14 December 2027, no product made with forced labour may be sold in or exported from the EU market (Regulation (EU) 2024/3015).",
+      "source_url": "https://single-market-economy.ec.europa.eu/single-market/goods/forced-labour-regulation_en",
+      "checked_on": "2026-12-20",
+      "used_for": "Information only"
+    }
+  ]
+}

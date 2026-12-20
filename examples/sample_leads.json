@@ -13,7 +13,8 @@
       "apparel",
       "footwear"
     ],
-    "note": "Every name, number and address in this file is made up. The domains are reserved example domains."
+    "note": "Every name, number and address in this file is made up. The domains are reserved example domains.",
+    "review_method": "separate agent"
   },
   "records": [
     {
@@ -23,7 +24,7 @@
       "city": "Sample City",
       "sector": "apparel",
       "standards": [
-        "Sedex",
+        "SMETA 4-pillar",
         "SLCP"
       ],
       "claim_evidence": "Our facility is SMETA 4-pillar audited and completed SLCP verification.",
@@ -45,10 +46,12 @@
       "verification_source_url": "https://www.example.org/supplier-list",
       "verified_on": "2026-12-03",
       "verification_notes": "Brand supplier list names the factory with SMETA. SLCP is stated only on the company's own site.",
-      "supplies_brands": [
+      "listed_by_buyers": [
         "Placeholder Apparel Brand"
       ],
-      "brand_link_source_url": "https://www.example.org/supplier-list"
+      "listed_by_buyers_source_url": "https://www.example.org/supplier-list",
+      "worker_count": "250-500",
+      "product_type": "knitted T-shirts"
     },
     {
       "kind": "factory",
@@ -110,7 +113,9 @@
       "verification_status": "Verified",
       "verification_source_url": "https://www.example.org/certificate-register/sample-weaving",
       "verified_on": "2026-12-03",
-      "verification_notes": "Certificate active on the issuing body's public register."
+      "verification_notes": "Certificate active on the issuing body's public register.",
+      "worker_count": "100-250",
+      "product_type": "bed linen"
     },
     {
       "kind": "brand",
@@ -119,7 +124,7 @@
       "sector": "apparel",
       "requirements": "Tier 1 suppliers need a SMETA 4-pillar or amfori BSCI audit every 12 to 24 months.",
       "standards": [
-        "SMETA",
+        "SMETA 4-pillar",
         "amfori BSCI"
       ],
       "claim_source_url": "https://www.example.org/supplier-code",
@@ -128,7 +133,8 @@
       "verification_status": "Verified",
       "verification_source_url": "https://www.example.org/supplier-code",
       "verified_on": "2026-12-03",
-      "verification_notes": "Brand's own current supplier code, re-opened by the reviewer."
+      "verification_notes": "Brand's own current supplier code, re-opened by the reviewer.",
+      "buyer_type": "brand"
     }
   ]
 }

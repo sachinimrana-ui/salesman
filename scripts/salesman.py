@@ -38,14 +38,25 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 BLOCKED_DOMAINS_FILE = ROOT / "config" / "blocked_domains.txt"
+RENEWAL_FILE = ROOT / "config" / "renewal_cycles.json"
+SELLER_PROFILE_FILE = ROOT / "config" / "seller-profile.json"
+SELLER_PROFILE_LOCAL = ROOT / "config" / "seller-profile.local.json"
 
 # Canonical standard names, with common spellings mapped to them.
 ALLOWED_STANDARDS = {
-    "smeta": "SMETA",
-    "sedex": "SMETA",
-    "sedex smeta": "SMETA",
-    "smeta 2-pillar": "SMETA",
-    "smeta 4-pillar": "SMETA",
+    # Sedex membership is not an audit. SMETA scope matters for quoting.
+    "sedex": "Sedex member",
+    "sedex member": "Sedex member",
+    "sedex membership": "Sedex member",
+    "smeta": "SMETA (scope unknown)",
+    "sedex smeta": "SMETA (scope unknown)",
+    "smeta (scope unknown)": "SMETA (scope unknown)",
+    "smeta 2-pillar": "SMETA 2-pillar",
+    "smeta 2 pillar": "SMETA 2-pillar",
+    "2-pillar smeta": "SMETA 2-pillar",
+    "smeta 4-pillar": "SMETA 4-pillar",
+    "smeta 4 pillar": "SMETA 4-pillar",
+    "4-pillar smeta": "SMETA 4-pillar",
     "slcp": "SLCP",
     "amfori bsci": "amfori BSCI",
     "bsci": "amfori BSCI",
@@ -79,7 +90,6 @@ EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$")
 PHONE_RE = re.compile(r"^\+?[0-9][0-9 ()./-]{5,}$")
 DATE_RE = re.compile(r"^\d{4}(-\d{2}(-\d{2})?)?$")
 MAX_EVIDENCE_WORDS = 25
-STALE_AFTER_YEARS = 2  # SMETA and SLCP usually repeat every one to two years
 REVIEWER_FIELDS = ("contact_check", "verification_status", "verification_source_url",
                    "verified_on", "verification_notes")
 
@@ -94,17 +104,30 @@ SHARED_HOSTS = {
     "made-in-china.com", "globalsources.com", "indotrading.com", "justdial.com", "sites.google.com",
     "wixsite.com", "blogspot.com", "wordpress.com", "business.site", "linktr.ee",
 }
-RESERVED_SHEETS = {"about this file", "sources"}
+RESERVED_SHEETS = {"about this file", "sources", "call list"}
 TEXT_FIELDS = (
     "kind", "company", "country", "city", "state", "sector", "requirements", "claim_evidence",
     "claim_source_url", "cert_or_audit_date", "contact_person", "contact_role", "website", "contact_page",
     "contact_source_url", "date_seen", "notes", "contact_check", "verification_status",
     "verification_source_url", "verified_on", "verification_notes",
-    "cert_expiry", "cert_expiry_source_url", "brand_link_source_url",
+    "cert_expiry", "cert_expiry_source_url", "listed_by_buyers_source_url", "buyer_type",
+    "trigger_type", "trigger_detail", "trigger_source_url", "trigger_date",
+    "worker_count", "product_type", "email_check",
 )
-LIST_FIELDS = ("standards", "phones", "emails", "supplies_brands")
+EMAIL_CHECKS = ("mail server found", "no mail server found", "domain not found", "free-mail provider", "not checked")
+LIST_FIELDS = ("standards", "phones", "emails", "listed_by_buyers")
 URL_FIELDS = ("claim_source_url", "contact_source_url", "website", "contact_page", "verification_source_url",
-              "cert_expiry_source_url", "brand_link_source_url")
+              "cert_expiry_source_url", "listed_by_buyers_source_url", "trigger_source_url")
+# Older field names still accepted.
+FIELD_ALIASES = {"supplies_brands": "listed_by_buyers", "brand_link_source_url": "listed_by_buyers_source_url"}
+BUYER_TYPES = ("brand", "retailer", "buying house", "sourcing office")
+TRIGGER_TYPES = {
+    "new supplier listing": "factory",   # newly added to a buyer's published supplier list
+    "compliance hiring": "any",          # a compliance job on the company's own careers page
+    "buyer mandate": "brand",            # stated in the buyer's own public sourcing policy
+}
+TRIGGER_FRESH_DAYS = 120
+REVIEW_METHODS = ("separate agent", "self-review")
 
 # Follow-up columns are for the user. build --keep-followups carries them into a rebuilt workbook.
 FOLLOWUP_COLUMNS = [
@@ -114,9 +137,21 @@ FOLLOWUP_COLUMNS = [
     ("_fu_next_step", "Next step"),
     ("_fu_next_date", "Next follow-up"),
 ]
-FOLLOWUP_STATUSES = ("Not contacted", "Contacted", "Replied", "Meeting booked", "Quoted", "Won", "Lost",
-                     "Do not contact")
+FOLLOWUP_STATUSES = ("Not contacted", "Pitched", "Contacted", "Replied", "Meeting booked", "Quoted", "Won",
+                     "Lost", "Do not contact")
+# Leads with these statuses are already in the user's pipeline (or opted out): the call list and the
+# weekly new-leads file never show them again.
+IN_PIPELINE = {"pitched", "contacted", "replied", "meeting booked", "quoted", "won", "do not contact"}
+CALL_LIST_SIZE = 10
 HOT_FROM_DAYS, HOT_TO_DAYS = 90, 183  # "hot" = certificate expires in about 3 to 6 months
+
+# Lead score, 0 to 100. Could not confirm always scores 0.
+SCORE_VERIFICATION = {"Verified": 40, "Partly verified": 30, "Claim only": 20}
+SCORE_EXPIRY = {"Hot": 30, "Soon": 20, "Expired": 10}
+SCORE_RENEWAL = {"due": 25, "coming up": 20, "current": 10, "lapsed": 5}
+SCORE_TRIGGER = 15
+CROSS_SELL_HAVE = {"ISO 9001", "WRAP"}
+SOCIAL_AUDITS = {"SMETA 2-pillar", "SMETA 4-pillar", "SMETA (scope unknown)", "SLCP"}
 FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 
@@ -127,21 +162,29 @@ USER_AGENT = "salesman-skill (+https://github.com/sachinimrana-ui/salesman)"
 FACTORY_COLUMNS = [
     ("company", "Company"),
     ("verification_status", "Verification status"),
+    ("_score", "Lead score"),
+    ("_score_why", "Why this score"),
+    ("_change", "Change since last workbook"),
+    ("_trigger", "Buying trigger"),
+    ("_cross_sell", "Cross-sell"),
     ("country", "Country"),
     ("city", "City"),
     ("state", "State / province"),
     ("sector", "Sector"),
+    ("product_type", "Products (as published)"),
+    ("worker_count", "Workers (as published)"),
     ("standards", "Standards claimed"),
     ("cert_or_audit_date", "Date published by company"),
-    ("_age_flag", "Claim age"),
+    ("_renewal", "Renewal window"),
     ("cert_expiry", "Certificate expiry"),
     ("_expiry_flag", "Expiry priority"),
-    ("supplies_brands", "Supplies brands (published)"),
-    ("_brand_links", "What those brands require"),
+    ("listed_by_buyers", "Listed by buyers (published)"),
+    ("_brand_links", "What those buyers require"),
     ("contact_person", "Contact person (as published)"),
     ("contact_role", "Role"),
     ("phones", "Phone(s)"),
     ("emails", "Email(s)"),
+    ("email_check", "Email domain check"),
     ("website", "Website"),
     ("claim_evidence", "Evidence (quote)"),
     ("claim_source_url", "Claim source"),
@@ -152,12 +195,19 @@ FACTORY_COLUMNS = [
     ("verification_notes", "Reviewer notes"),
     ("date_seen", "Date seen"),
     ("notes", "Notes"),
+    ("_draft", "Outreach draft (edit, then send it yourself)"),
+    ("_whatsapp", "WhatsApp draft (edit, then send it yourself)"),
     *FOLLOWUP_COLUMNS,
 ]
 
 BRAND_COLUMNS = [
     ("company", "Brand / buyer"),
     ("verification_status", "Verification status"),
+    ("_score", "Lead score"),
+    ("_score_why", "Why this score"),
+    ("_change", "Change since last workbook"),
+    ("_trigger", "Buying trigger"),
+    ("buyer_type", "Buyer type"),
     ("country", "Sourcing country"),
     ("sector", "Sector"),
     ("requirements", "What they require of suppliers"),
@@ -174,6 +224,8 @@ BRAND_COLUMNS = [
     ("verification_notes", "Reviewer notes"),
     ("date_seen", "Date seen"),
     ("notes", "Notes"),
+    ("_draft", "Outreach draft (edit, then send it yourself)"),
+    ("_whatsapp", "WhatsApp draft (edit, then send it yourself)"),
     *FOLLOWUP_COLUMNS,
 ]
 
@@ -248,8 +300,13 @@ def canonical_standard(name: str) -> str | None:
 
 def normalise(rec: dict) -> dict:
     r = {k: (v.strip() if isinstance(v, str) else v) for k, v in rec.items()}
+    for old, new in FIELD_ALIASES.items():
+        if old in r:
+            value = r.pop(old)
+            if not r.get(new):
+                r[new] = value
     r["kind"] = str(r.get("kind", "")).lower()
-    for key in ("phones", "emails", "supplies_brands"):
+    for key in ("phones", "emails", "listed_by_buyers"):
         r[key] = as_list(r.get(key))
     r["emails"] = [e.lower() for e in r["emails"]]
     stds = []
@@ -315,6 +372,7 @@ def is_url(value: str) -> bool:
 def validate_record(rec: dict, blocked: set[str], today: dt.date | None = None,
                     require_review: bool = True) -> tuple[list[str], list[str]]:
     today = today or dt.date.today()
+    rec = {FIELD_ALIASES.get(k, k): v for k, v in rec.items()}
     type_errors = [f"'{f}' must be text" for f in TEXT_FIELDS
                    if rec.get(f) is not None and not isinstance(rec.get(f), str)]
     type_errors += [f"'{f}' must be a list of text or one text value" for f in LIST_FIELDS
@@ -390,9 +448,11 @@ def validate_record(rec: dict, blocked: set[str], today: dt.date | None = None,
                 errors.append("cert_or_audit_date must be a real date as YYYY, YYYY-MM or YYYY-MM-DD")
             elif d > today:
                 errors.append("cert_or_audit_date is in the future")
-            elif is_stale(d, today):
-                warnings.append(f"cert_or_audit_date is more than {STALE_AFTER_YEARS} years old; "
-                                "the claim may be out of date")
+            else:
+                windows = renewal_windows(r, today)
+                if windows and all(w[1] == "lapsed" for w in windows):
+                    warnings.append("cert_or_audit_date is more than two of the usual cycles old "
+                                    "(config/renewal_cycles.json); the claim may be out of date")
 
     if r.get("cert_expiry"):
         try:
@@ -404,10 +464,18 @@ def validate_record(rec: dict, blocked: set[str], today: dt.date | None = None,
                 errors.append("cert_expiry needs 'cert_expiry_source_url' (the public register or certificate page)")
             if exp < today:
                 warnings.append("certificate expired on " + r["cert_expiry"])
-    if r["supplies_brands"] and not r.get("brand_link_source_url"):
-        errors.append("supplies_brands needs 'brand_link_source_url' (a brand supplier list or Open Supply Hub page)")
-    if r["supplies_brands"] and r["kind"] != "factory":
-        errors.append("supplies_brands is for factory records")
+    if r["listed_by_buyers"] and not r.get("listed_by_buyers_source_url"):
+        errors.append("listed_by_buyers needs 'listed_by_buyers_source_url' "
+                      "(a buyer's published supplier list or an Open Supply Hub page)")
+    if r["listed_by_buyers"] and r["kind"] != "factory":
+        errors.append("listed_by_buyers is for factory records")
+    if r.get("email_check") and r["email_check"] not in EMAIL_CHECKS:
+        errors.append(f"email_check must be one of: {', '.join(EMAIL_CHECKS)}")
+    if r.get("email_check") == "domain not found":
+        warnings.append("the email domain does not exist; the address will bounce")
+    if r.get("buyer_type") and (r["kind"] != "brand" or r["buyer_type"] not in BUYER_TYPES):
+        errors.append(f"buyer_type is for brand records and must be one of: {', '.join(BUYER_TYPES)}")
+    errors += trigger_errors(r, today)
 
     if require_review:
         errors += verification_errors(r, warnings, today)
@@ -417,19 +485,59 @@ def validate_record(rec: dict, blocked: set[str], today: dt.date | None = None,
     return errors, warnings
 
 
-def is_stale(d: dt.date, today: dt.date) -> bool:
-    try:
-        cutoff = today.replace(year=today.year - STALE_AFTER_YEARS)
-    except ValueError:  # 29 February
-        cutoff = today.replace(year=today.year - STALE_AFTER_YEARS, day=28)
-    return d < cutoff
+_RENEWAL_CACHE: dict | None = None
 
 
-def age_flag(r: dict, today: dt.date | None = None) -> str:
+def load_renewal_cycles(path: Path | None = None) -> dict:
+    global _RENEWAL_CACHE
+    if path is None and _RENEWAL_CACHE is not None:
+        return _RENEWAL_CACHE
+    data = read_json(path or RENEWAL_FILE)
+    if not isinstance(data, dict) or not isinstance(data.get("cycles"), dict):
+        raise InputError(f"{path or RENEWAL_FILE}: expected an object with a 'cycles' object")
+    if path is None:
+        _RENEWAL_CACHE = data
+    return data
+
+
+def months_between(d: dt.date, today: dt.date) -> int:
+    return (today.year - d.year) * 12 + today.month - d.month - (1 if today.day < d.day else 0)
+
+
+RENEWAL_ORDER = {"due": 0, "coming up": 1, "lapsed": 2, "current": 3}
+
+
+def renewal_windows(r: dict, today: dt.date | None = None, cycles: dict | None = None) -> list[tuple[str, str, int]]:
+    """(standard, window, months since) for each claimed standard that has a usual cycle.
+
+    Windows, for a cycle of c months: current, coming up (the 3 months before c),
+    due (c up to 2c, e.g. 12 to 23 months for a yearly scheme), lapsed (2c or more).
+    """
+    today = today or dt.date.today()
     d = parse_partial_date(str(r.get("cert_or_audit_date") or ""))
-    if d and is_stale(d, today or dt.date.today()):
-        return f"Older than {STALE_AFTER_YEARS} years"
-    return ""
+    if d is None or d > today:
+        return []
+    cfg = cycles or load_renewal_cycles()
+    before = cfg.get("windows", {}).get("coming_up_months_before", 3)
+    until = cfg.get("windows", {}).get("due_until_cycles", 2)
+    m = months_between(d, today)
+    out = []
+    for std in r.get("standards") or []:
+        c = (cfg["cycles"].get(std) or {}).get("months")
+        if not c:
+            continue
+        window = ("current" if m < c - before else "coming up" if m < c else
+                  "due" if m < c * until else "lapsed")
+        out.append((std, window, m))
+    return sorted(out, key=lambda w: RENEWAL_ORDER[w[1]])
+
+
+def renewal_text(r: dict, today: dt.date | None = None) -> str:
+    windows = renewal_windows(r, today)
+    if not windows:
+        return ""
+    std, window, m = windows[0]
+    return f"{std}: renewal {window} ({m} months since the published date)"
 
 
 def parse_partial_date(v: str) -> dt.date | None:
@@ -441,6 +549,32 @@ def parse_partial_date(v: str) -> dt.date | None:
         return dt.date(parts[0], parts[1], parts[2])
     except ValueError:
         return None
+
+
+def trigger_errors(r: dict, today: dt.date) -> list[str]:
+    fields = ("trigger_type", "trigger_source_url", "trigger_date")
+    if not any(r.get(f) for f in fields + ("trigger_detail",)):
+        return []
+    errors = [f"buying trigger needs '{f}'" for f in fields if not r.get(f)]
+    kind_for = TRIGGER_TYPES.get(r.get("trigger_type") or "")
+    if r.get("trigger_type") and kind_for is None:
+        errors.append(f"trigger_type must be one of: {', '.join(TRIGGER_TYPES)}")
+    elif kind_for not in (None, "any") and r["kind"] != kind_for:
+        errors.append(f"'{r['trigger_type']}' triggers are for {kind_for} records")
+    if r.get("trigger_type") == "compliance hiring":
+        own = host_of(r.get("website") or "")
+        src = host_of(r.get("trigger_source_url") or "")
+        if not own:
+            errors.append("a compliance-hiring trigger needs 'website', to show the job is on the company's own site")
+        elif src and not (src == own or src.endswith("." + own)):
+            errors.append("a compliance-hiring trigger must come from the company's own careers page, not a job board")
+    if r.get("trigger_date"):
+        try:
+            if dt.date.fromisoformat(r["trigger_date"]) > today:
+                errors.append("trigger_date is in the future")
+        except ValueError:
+            errors.append("trigger_date must be YYYY-MM-DD")
+    return errors
 
 
 def verification_errors(r: dict, warnings: list[str], today: dt.date) -> list[str]:
@@ -650,19 +784,230 @@ def link_context(records: list[dict]) -> dict:
     factories_by_brand: dict[str, list[str]] = {}
     for r in records:
         if r["kind"] == "factory":
-            for b in r.get("supplies_brands") or []:
+            for b in r.get("listed_by_buyers") or []:
                 factories_by_brand.setdefault(fold(b), []).append(r["company"])
     return {"brands": brands, "factories_by_brand": factories_by_brand}
 
 
 def brand_links(r: dict, ctx: dict) -> str:
     parts = []
-    for b in r.get("supplies_brands") or []:
+    for b in r.get("listed_by_buyers") or []:
         brand = ctx["brands"].get(fold(b))
         if brand:
             need = "; ".join(brand.get("standards") or []) or brand.get("requirements", "")
             parts.append(f"{b}: {need}")
     return " | ".join(parts)
+
+
+def cross_sell(r: dict) -> str:
+    """Factories that hold ISO 9001 or WRAP, or are Sedex members, but publish no SMETA or SLCP audit."""
+    have = set(r.get("standards") or [])
+    if r.get("kind") != "factory" or have & SOCIAL_AUDITS:
+        return ""
+    parts = sorted(have & CROSS_SELL_HAVE) + (["Sedex membership"] if "Sedex member" in have else [])
+    if "amfori BSCI" in have:
+        # amfori stopped combined audits on 1 December 2025 (config/market_rules.json).
+        parts.append("amfori BSCI (combined audits ended Dec 2025)")
+    return f"Has {', '.join(parts)}, no SMETA or SLCP audit published" if parts else ""
+
+
+def why_now(r: dict, today: dt.date | None = None) -> str:
+    """One line on why this lead may need an audit soon. An estimate from public dates, never a fact."""
+    today = today or dt.date.today()
+    reasons = []
+    if trigger_is_fresh(r, today):
+        reasons.append(trigger_text(r))
+    flag = expiry_flag(r, today)
+    if flag.startswith(("Hot", "Soon")):
+        reasons.append(f"certificate expires {r['cert_expiry']} (published)")
+    windows = renewal_windows(r, today)
+    if windows and windows[0][1] in ("due", "coming up"):
+        std, window, m = windows[0]
+        reasons.append(f"{std} renewal {window}: last published date {m} months ago")
+    if cross_sell(r):
+        reasons.append(cross_sell(r))
+    return ("Estimate from public dates: " + "; ".join(reasons)) if reasons else ""
+
+
+def best_contact(r: dict) -> str:
+    """The published named contact if there is one, else the company's published contact."""
+    emails = [e for e in r.get("emails") or []]
+    if r.get("email_check") in ("no mail server found", "domain not found"):
+        emails = []
+    parts = []
+    if r.get("contact_person"):
+        parts.append(f"{r['contact_person']}" + (f" ({r['contact_role']})" if r.get("contact_role") else ""))
+    parts += emails[:1] + (r.get("phones") or [])[:1]
+    if not emails and not r.get("phones") and r.get("contact_page"):
+        parts.append(r["contact_page"])
+    return ", ".join(parts)
+
+
+def whatsapp_draft(r: dict, today: dt.date | None = None, profile: dict | None = None) -> str:
+    """A short message for the user to send personally, only where the company publishes a phone number."""
+    if r.get("verification_status") == "Could not confirm" or not r.get("phones"):
+        return ""
+    profile = profile if profile is not None else load_seller_profile()
+    who = profile.get("name") or "[your name]"
+    org = profile.get("organisation") or "[your organisation]"
+    greet = r.get("contact_person") or f"{r['company']} team"
+    if r["kind"] == "brand":
+        topic = f"social audits for your suppliers in {r['country']}"
+    else:
+        topic = f"your next {('SMETA or SLCP' if cross_sell(r) else first_scheme(r))} audit"
+    return (f"Hello {greet}, this is {who} from {org}. I saw {r['company']}'s published details and wanted to ask "
+            f"about {topic}. Could I share our schedule and a quote? If you'd rather not hear from me, "
+            f"just say so and I won't message again.")
+
+
+def trigger_text(r: dict) -> str:
+    if not r.get("trigger_type"):
+        return ""
+    detail = f": {r['trigger_detail']}" if r.get("trigger_detail") else ""
+    return f"{r['trigger_type'].capitalize()} ({r.get('trigger_date', '')}){detail}"
+
+
+def trigger_is_fresh(r: dict, today: dt.date) -> bool:
+    try:
+        return 0 <= (today - dt.date.fromisoformat(str(r.get("trigger_date")))).days <= TRIGGER_FRESH_DAYS
+    except ValueError:
+        return False
+
+
+def lead_score(r: dict, today: dt.date | None = None) -> tuple[int, str]:
+    """One ranking from verification level, claim age, certificate expiry and cross-sell."""
+    today = today or dt.date.today()
+    status = r.get("verification_status")
+    if status not in SCORE_VERIFICATION:
+        return 0, "Could not confirm: check before using" if status == "Could not confirm" else "Not reviewed"
+    score, why = SCORE_VERIFICATION[status], [f"{status} +{SCORE_VERIFICATION[status]}"]
+    windows = renewal_windows(r, today)
+    if windows:
+        std, window, _ = windows[0]
+        score, why = score + SCORE_RENEWAL[window], why + [f"{std} renewal {window} +{SCORE_RENEWAL[window]}"]
+    else:
+        score, why = score + 5, why + ["no renewal date +5"]
+    flag = expiry_flag(r, today).split(":")[0]
+    if flag in SCORE_EXPIRY:
+        score, why = score + SCORE_EXPIRY[flag], why + [f"expiry {flag} +{SCORE_EXPIRY[flag]}"]
+    if cross_sell(r):
+        score, why = score + 10, why + ["cross-sell +10"]
+    if trigger_is_fresh(r, today):
+        score, why = score + SCORE_TRIGGER, why + [f"buying trigger +{SCORE_TRIGGER}"]
+    try:
+        if (today - dt.date.fromisoformat(str(r.get("date_seen")))).days > 365:
+            score, why = max(score - 10, 0), why + ["seen over a year ago -10"]
+    except ValueError:
+        pass
+    return min(score, 100), "; ".join(why)
+
+
+def first_scheme(r: dict) -> str:
+    stds = r.get("standards") or []
+    for pref in ("SMETA 4-pillar", "SMETA 2-pillar", "SMETA (scope unknown)", "SLCP", "amfori BSCI", "WRAP",
+                 "SA8000"):
+        if pref in stds:
+            return pref
+    return stds[0] if stds else "social compliance"
+
+
+PROFILE_TEXT = ("name", "role", "organisation", "phone", "website")
+PROFILE_LISTS = ("services", "regions", "qualifications", "accreditations")
+
+
+def load_seller_profile(path: Path | None = None) -> dict:
+    """Your own details for drafts. The .local file wins; drafts claim only what is listed."""
+    path = path or (SELLER_PROFILE_LOCAL if SELLER_PROFILE_LOCAL.exists() else SELLER_PROFILE_FILE)
+    if not Path(path).exists():
+        return {}
+    data = read_json(path)
+    if not isinstance(data, dict):
+        raise InputError(f"{path}: expected a JSON object")
+    out: dict = {}
+    for k in PROFILE_TEXT:
+        if data.get(k) is not None and not isinstance(data[k], str):
+            raise InputError(f"{path}: '{k}' must be text")
+        out[k] = (data.get(k) or "").strip()
+    for k in PROFILE_LISTS:
+        v = data.get(k) or []
+        if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+            raise InputError(f"{path}: '{k}' must be a list of text")
+        out[k] = [x.strip() for x in v if x.strip()]
+    n = data.get("auditor_count")
+    if n is not None and (not isinstance(n, int) or isinstance(n, bool) or n < 0):
+        raise InputError(f"{path}: 'auditor_count' must be a whole number or null")
+    out["auditor_count"] = n
+    return out
+
+
+def _who(profile: dict) -> str:
+    return (f"I'm {profile.get('name') or '[your name]'}, {profile.get('role') or '[your role]'} at "
+            f"{profile.get('organisation') or '[your organisation]'}.")
+
+
+def _credentials(profile: dict) -> str:
+    held = profile.get("qualifications", []) + profile.get("accreditations", [])
+    return f" Our credentials: {'; '.join(held)}." if held else ""
+
+
+def _signoff(profile: dict) -> str:
+    return (f"{profile.get('name') or '[your name]'}\n"
+            f"{profile.get('phone') or '[phone]'} | {profile.get('website') or '[website]'}")
+
+
+def outreach_draft(r: dict, ctx: dict, today: dt.date | None = None, profile: dict | None = None) -> str:
+    """A starting draft for the user to edit and send one at a time. Never sent by this tool.
+
+    Claims about the sender come only from the seller profile; anything missing stays as a [placeholder].
+    """
+    if r.get("verification_status") == "Could not confirm":
+        return "No draft: check this lead first."
+    profile = profile if profile is not None else load_seller_profile()
+    services = ", ".join(profile.get("services", [])) or "[the audits you offer]"
+    regions = ", ".join(profile.get("regions", []))
+    company = r["company"]
+    greet = r.get("contact_person") or f"{company} team"
+    if r["kind"] == "brand":
+        need = "; ".join(r.get("standards") or []) or "social audits"
+        team = (f"We have {profile['auditor_count']} auditors" if profile.get("auditor_count") else "Our team works")
+        cover = f" covering {regions}" if regions else " in [regions]"
+        return (
+            f"Subject: Social audit capacity in {r['country']}\n\n"
+            f"Hi {greet},\n\n"
+            f"Your supplier requirements ask for {need} for suppliers in {r['country']}. {_who(profile)} "
+            f"{team}{cover} and can take on {services} for your suppliers there.{_credentials(profile)}\n\n"
+            f"Would it help if I sent our coverage and rates for {r['country']}?\n\n"
+            f"If this isn't the right contact, a pointer to the right team would be appreciated, "
+            f"and I won't follow up otherwise.\n\n{_signoff(profile)}"
+        )
+    claim_host = host_of(r.get("claim_source_url") or "")
+    where = "your website" if claim_host and claim_host == host_of(r.get("website") or "") else claim_host or "your website"
+    scheme = first_scheme(r)
+    extra = ""
+    if cross_sell(r):
+        scheme = "SMETA or SLCP"
+        extra = "Many buyers now also ask for a social audit such as SMETA or SLCP. "
+    windows = renewal_windows(r, today)
+    if expiry_flag(r, today).startswith("Hot"):
+        extra += f"Your certificate is due for renewal around {r['cert_expiry']}, so this may be a good time to plan. "
+    elif windows and windows[0][1] in ("due", "coming up"):
+        extra += f"Your last {windows[0][0]} date was {r['cert_or_audit_date']}, so the next one may be coming up. "
+    links = brand_links(r, ctx)
+    if links:
+        extra += f"Buyers that list you ask for {links.split(': ', 1)[1].split(' | ')[0]}. "
+    stds = ", ".join(x for x in r.get("standards") or [] if x != "Sedex member")
+    member = " and is a Sedex member" if "Sedex member" in (r.get("standards") or []) else ""
+    works = f"works to {stds}{member}" if stds else "is a Sedex member"
+    area = f" in {regions}" if regions else ""
+    return (
+        f"Subject: {scheme} audit support for {company}\n\n"
+        f"Hi {greet},\n\n"
+        f"I saw on {where} that {company} {works}. {extra}"
+        f"{_who(profile)} We run {services} for {r.get('sector') or 'manufacturing'} suppliers{area}."
+        f"{_credentials(profile)}\n\n"
+        f"If you have an audit or verification coming up, I'd be glad to share our schedule and a quote.\n\n"
+        f"If this isn't useful, just reply and I won't contact you again.\n\n{_signoff(profile)}"
+    )
 
 
 def read_followups(path: str | Path) -> dict[str, dict[str, object]]:
@@ -710,28 +1055,99 @@ def lead_from_row(kind: str, row: dict) -> dict:
     }
 
 
+PLAIN_PHONE_RE = re.compile(r"^\+\d[\d ]*$")
+
+
 def csv_safe(value) -> str:
+    """Stop a cell being read as a formula. A plain +digits phone number is left as it is."""
     text = "" if value is None else str(value)
-    return "'" + text if text.startswith(FORMULA_PREFIXES) else text
+    if text.startswith(FORMULA_PREFIXES) and not PLAIN_PHONE_RE.match(text):
+        return "'" + text
+    return text
 
 
-def export_csv(workbook: str | Path, out: str | Path, include_do_not_contact: bool = False) -> tuple[int, int]:
+CRM_PRESETS = ("generic", "hubspot", "pipedrive")
+
+
+def _first(value) -> str:
+    return str(value or "").split(";")[0].strip()
+
+
+def _intl_phone(value) -> str:
+    """HubSpot asks for +[country code][number]; only numbers already written with + are reformatted."""
+    phone = _first(value)
+    return "+" + re.sub(r"\D", "", phone) if phone.startswith("+") else phone
+
+
+def _place(row: dict) -> str:
+    country = row.get("Country") or row.get("Sourcing country") or ""
+    return ", ".join(str(x) for x in (row.get("City"), row.get("State / province"), country) if x)
+
+
+def crm_row(kind: str, row: dict, preset: str) -> dict:
+    """Map one workbook row to a CRM preset. Extra columns can be mapped or skipped in the CRM's import screen."""
+    name = row.get("Brand / buyer") if kind == "brand" else row.get("Company")
+    lead_type = (row.get("Buyer type") or "brand") if kind == "brand" else "factory"
+    common = {
+        "Lead type": lead_type,
+        "Lead score": row.get("Lead score"),
+        "Verification status": row.get("Verification status"),
+        "Standards": row.get("Standards claimed") or row.get("Schemes named"),
+        "Renewal window": row.get("Renewal window"),
+        "Buying trigger": row.get("Buying trigger"),
+        "Claim source": row.get("Claim source") or row.get("Requirement source"),
+        "Status": row.get("Status"),
+        "Next follow-up": row.get("Next follow-up"),
+    }
+    if preset == "hubspot":
+        # HubSpot companies: Name or Company domain name is required; the domain is the de-duplication key.
+        return {
+            "Name": name,
+            "Company domain name": host_of(str(row.get("Website") or "")),
+            "Phone Number": _intl_phone(row.get("Phone(s)")),
+            "City": row.get("City"),
+            "State/Region": row.get("State / province"),
+            "Country/Region": row.get("Country") or row.get("Sourcing country"),
+            **common,
+        }
+    if preset == "pipedrive":
+        # Pipedrive: Organization name is mandatory; an address helps it avoid duplicates.
+        person = row.get("Contact person (as published)") or ""
+        return {
+            "Organization name": name,
+            "Organization address": _place(row),
+            "Person name": person,
+            "Person email": _first(row.get("Email(s)")) if person else "",
+            "Person phone": _first(row.get("Phone(s)")) if person else "",
+            "Company emails": "" if person else row.get("Email(s)"),
+            "Company phones": "" if person else row.get("Phone(s)"),
+            "Website": row.get("Website"),
+            **common,
+        }
+    return {"Type": kind, "Sheet": row["_sheet"], **{k: v for k, v in row.items() if k and not k.startswith("_")}}
+
+
+def export_csv(workbook: str | Path, out: str | Path, include_do_not_contact: bool = False,
+               preset: str = "generic") -> tuple[int, int]:
     """Write every lead row of a workbook to one CSV for a CRM. Returns (written, skipped)."""
     import csv
     from openpyxl import load_workbook
 
+    if preset not in CRM_PRESETS:
+        raise InputError(f"preset must be one of: {', '.join(CRM_PRESETS)}")
     if not Path(workbook).exists():
         raise InputError(f"{workbook}: workbook not found")
-    rows, headers = [], ["Type", "Sheet"]
+    rows, headers = [], []
     skipped = 0
     for kind, row in iter_lead_rows(load_workbook(workbook, read_only=True)):
         if not include_do_not_contact and str(row.get("Status") or "").strip().casefold() == "do not contact":
             skipped += 1
             continue
-        for h in row:
-            if h and not h.startswith("_") and h not in headers:
+        mapped = crm_row(kind, row, preset)
+        for h in mapped:
+            if h not in headers:
                 headers.append(h)
-        rows.append({"Type": kind, "Sheet": row["_sheet"], **row})
+        rows.append(mapped)
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     with open(out, "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
@@ -739,6 +1155,18 @@ def export_csv(workbook: str | Path, out: str | Path, include_do_not_contact: bo
         for row in rows:
             w.writerow([csv_safe(row.get(h)) for h in headers])
     return len(rows), skipped
+
+
+DEMO_DATE = dt.date(2026, 12, 20)
+SAMPLE_FILE = ROOT / "examples" / "sample_leads.json"
+DEMO_FILE = ROOT / "examples" / "demo-workbook.xlsx"
+
+
+def build_demo(out: str | Path = DEMO_FILE) -> dict[str, int]:
+    """The public demo workbook: made-up sample data only, a fixed date, and no seller details."""
+    records, scope = load_records(SAMPLE_FILE)
+    return write_workbook(dedupe(records), out, scope, today=DEMO_DATE, profile={},
+                          title_note="Demo built from made-up sample data. Every name, number and address is invented.")
 
 
 # --------------------------------------------------------------------------
@@ -772,9 +1200,19 @@ def set_text(cell, value) -> None:
             cell.quotePrefix = True
 
 
+def review_line(scope: dict) -> str:
+    method = (scope or {}).get("review_method")
+    if method == "separate agent":
+        return "Separate head-reviewer agent, working from a copy without the finder's notes."
+    if method == "self-review":
+        return ("Self-review: the same agent re-checked its own work because no separate agent was available. "
+                "This is weaker than a separate review; spot-check before relying on it.")
+    return "Not stated. Treat the verification labels with extra care."
+
+
 def write_workbook(records: list[dict], out: str | Path, scope: dict | None = None, title_note: str = "",
                    followups: dict[str, dict[str, object]] | None = None,
-                   today: dt.date | None = None) -> dict[str, int]:
+                   today: dt.date | None = None, profile: dict | None = None) -> dict[str, int]:
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
@@ -785,16 +1223,34 @@ def write_workbook(records: list[dict], out: str | Path, scope: dict | None = No
     today = today or dt.date.today()
     ctx = link_context(records)
     labels = dict(FOLLOWUP_COLUMNS)
+    profile = load_seller_profile() if profile is None else profile
 
     def derived(key: str, r: dict):
-        if key == "_age_flag":
-            return age_flag(r, today)
+        if key == "_renewal":
+            return renewal_text(r, today)
+        if key == "_trigger":
+            return trigger_text(r)
+        if key == "_change":
+            return r.get("_change", "")
         if key == "_expiry_flag":
             return expiry_flag(r, today)
         if key == "_brand_links":
             return brand_links(r, ctx)
         if key == "_linked_factories":
             return "; ".join(ctx["factories_by_brand"].get(fold(r["company"]), []))
+        if key == "_score":
+            return lead_score(r, today)[0]
+        if key == "_score_why":
+            return lead_score(r, today)[1]
+        if key == "_cross_sell":
+            return cross_sell(r)
+        if key == "_whatsapp":
+            status = str(followups.get(name_key(r), {}).get("Status") or "").casefold()
+            return "" if status == "do not contact" else whatsapp_draft(r, today, profile)
+        if key == "_draft":
+            status = str(followups.get(name_key(r), {}).get("Status") or "").casefold()
+            return ("No draft: marked Do not contact." if status == "do not contact"
+                    else outreach_draft(r, ctx, today, profile))
         if key.startswith("_fu_"):
             return followups.get(name_key(r), {}).get(labels[key], "")
         return r.get(key)
@@ -823,8 +1279,38 @@ def write_workbook(records: list[dict], out: str | Path, scope: dict | None = No
     order = list(groups)
     counts: dict[str, int] = {}
     header_fill = PatternFill("solid", fgColor="1F3A5F")
+
+    # Call list: the best leads not already in the user's pipeline.
+    def in_pipeline(r: dict) -> bool:
+        return str(followups.get(name_key(r), {}).get("Status") or "").strip().casefold() in IN_PIPELINE
+
+    callable_ = [r for r in records if r.get("verification_status") != "Could not confirm" and not in_pipeline(r)
+                 and (r.get("phones") or r.get("emails") or r.get("contact_page"))]
+    top = sorted(callable_, key=lambda r: (-lead_score(r, today)[0], r["company"].lower()))[:CALL_LIST_SIZE]
+    call = wb.create_sheet("Call list")
+    call_cols = ["Rank", "Company", "Type", "Country", "City", "Lead score", "Why now", "Scope (as published)",
+                 "Workers (as published)", "Products (as published)", "Best contact (as published)",
+                 "Outreach draft (edit, then send it yourself)", "WhatsApp draft (edit, then send it yourself)"]
+    call.append(call_cols)
+    for c in call[1]:
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = header_fill
+        c.alignment = Alignment(wrap_text=True, vertical="top")
+    for i, r in enumerate(top, start=2):
+        values = [i - 1, r["company"], r.get("buyer_type") or r["kind"], r["country"], r.get("city"),
+                  lead_score(r, today)[0], why_now(r, today), "; ".join(r.get("standards") or []),
+                  r.get("worker_count"), r.get("product_type"), best_contact(r),
+                  outreach_draft(r, ctx, today, profile), whatsapp_draft(r, today, profile)]
+        for j, v in enumerate(values, start=1):
+            set_text(call.cell(row=i, column=j), cell_value(v))
+    for j, width in enumerate((6, 28, 12, 14, 16, 10, 50, 26, 14, 20, 32, 60, 45), start=1):
+        call.column_dimensions[get_column_letter(j)].width = width
+    for row in call.iter_rows(min_row=2):
+        for c in row:
+            c.alignment = Alignment(wrap_text=True, vertical="top")
+    call.freeze_panes = "C2"
     for name in order:
-        rows = sorted(groups[name], key=lambda r: (str(r.get("city") or ""), r["company"].lower()))
+        rows = sorted(groups[name], key=lambda r: (-lead_score(r, today)[0], r["company"].lower()))
         cols = BRAND_COLUMNS if name in brand_sheets else FACTORY_COLUMNS
         ws = wb.create_sheet(name)
         ws.append([label for _, label in cols])
@@ -836,7 +1322,7 @@ def write_workbook(records: list[dict], out: str | Path, scope: dict | None = No
             for j, (key, _) in enumerate(cols, start=1):
                 set_text(ws.cell(row=i, column=j), cell_value(derived(key, r)))
         for i, (key, _) in enumerate(cols, start=1):
-            width = 45 if key in ("claim_evidence", "requirements", "notes") else 24
+            width = 60 if key == "_draft" else 45 if key in ("claim_evidence", "requirements", "notes", "_score_why") else 24
             ws.column_dimensions[get_column_letter(i)].width = width
         status_fill = {
             "Verified": "C6EFCE", "Partly verified": "FFEB9C",
@@ -873,7 +1359,8 @@ def write_workbook(records: list[dict], out: str | Path, scope: dict | None = No
             ("website", "company website", "date_seen"),
             ("verification_source_url", "head reviewer's check", "verified_on"),
             ("cert_expiry_source_url", "certificate expiry", "date_seen"),
-            ("brand_link_source_url", "brand link", "date_seen"),
+            ("listed_by_buyers_source_url", "buyer link", "date_seen"),
+            ("trigger_source_url", "buying trigger", "trigger_date"),
         ):
             u = r.get(key)
             if u and (u, use, r["company"]) not in seen:
@@ -886,16 +1373,19 @@ def write_workbook(records: list[dict], out: str | Path, scope: dict | None = No
 
     lines = [
         ("salesman lead workbook", ""),
-        ("Built", dt.date.today().isoformat()),
+        ("Built", today.isoformat()),
         ("Note", title_note),
         ("Countries", ", ".join(scope.get("countries", [])) if scope.get("countries") else ""),
         ("Standards searched", ", ".join(scope.get("standards", [])) if scope.get("standards") else ""),
         ("Sectors", ", ".join(scope.get("sectors", [])) if scope.get("sectors") else ""),
         ("", ""),
+        ("Call list", f"The top {CALL_LIST_SIZE} leads by score that you have not pitched, won or opted out, with "
+                      "one line on why now. 'Why now' is an estimate from public dates, not a fact."),
         ("Rows per sheet", ""),
         *[(n, counts[n]) for n in order],
         ("", ""),
-        ("Verification status", "Set by a separate head reviewer who re-opened every source."),
+        ("Head review", review_line(scope)),
+        ("Verification status", "Set by the head reviewer, who re-opened every source."),
         *[(st, sum(1 for r in records if r.get("verification_status") == st)) for st in VERIFICATION_STATUSES],
         ("Verified", "Claim page is live, an independent public source confirms the standard "
                      "(for ISO, an accredited register such as IAF CertSearch), and every contact is on its cited page."),
@@ -917,6 +1407,18 @@ def write_workbook(records: list[dict], out: str | Path, scope: dict | None = No
                             "the usual window to book the next audit."),
         ("Brand links", "Brands a factory supplies, from a brand's published supplier list or Open Supply Hub, "
                         "and what those brands require, when the brand is in this file."),
+        ("Lead score", "0 to 100, rows sorted highest first: verification (Verified 40, Partly 30, Claim only 20), "
+                       "renewal window (due 25, coming up 20, current 10, lapsed 5, no date 5), expiry (Hot 30, "
+                       "Soon 20, Expired 10), cross-sell 10, a buying trigger in the last 120 days 15, minus 10 "
+                       "if seen over a year ago. Could not confirm scores 0."),
+        ("Renewal window", "From the published date and the scheme's usual cycle in config/renewal_cycles.json "
+                           "(for a yearly scheme, due = 12 to 23 months). Typical cycles, not scheme rules."),
+        ("Cross-sell", "Holds ISO 9001 or WRAP, or is a Sedex member, but publishes no SMETA or SLCP audit."),
+        ("Sedex member", "Membership of the Sedex platform. It is not an audit."),
+        ("Buying trigger", "A recent public sign of audit demand: newly listed by a buyer, a compliance job on the "
+                           "company's own careers page, or a buyer mandate in the buyer's own policy."),
+        ("Outreach drafts", "Starting points only. Fill in the [brackets], check every fact, and send each one "
+                            "yourself, one at a time. This file never sends anything."),
         ("Follow-up columns", "Owner, Status, Last contact, Next step and Next follow-up are yours to fill in. "
                               "Rebuild with --keep-followups to carry them into a new workbook."),
     ]
@@ -948,6 +1450,166 @@ def read_previous_keys(path: str | Path) -> set[str]:
 
 def new_only(records: list[dict], previous_keys: set[str]) -> list[dict]:
     return [r for r in dedupe(records) if not (record_keys(r) & previous_keys)]
+
+
+def read_previous(path: str | Path) -> dict[str, dict]:
+    """Key -> what the earlier workbook showed (renewal, expiry, status) for each lead."""
+    from openpyxl import load_workbook
+
+    if not Path(path).exists():
+        raise InputError(f"{path}: previous workbook not found")
+    info: dict[str, dict] = {}
+    for kind, row in iter_lead_rows(load_workbook(path, read_only=True)):
+        shown = {"renewal": str(row.get("Renewal window") or ""), "expiry": str(row.get("Expiry priority") or ""),
+                 "status": str(row.get("Status") or ""),
+                 "buyers": {fold(b) for b in str(row.get("Listed by buyers (published)") or "").split(";") if b.strip()}}
+        for k in record_keys(lead_from_row(kind, row)):
+            info[k] = shown
+    return info
+
+
+def diff_rows(records: list[dict], previous: dict[str, dict], today: dt.date | None = None,
+              only_signals: bool = False) -> list[dict]:
+    """New leads, plus known leads with a new reason to call: a renewal newly due, a certificate newly
+    3 to 6 months from expiry, or a new buyer listing.
+
+    Leads already in the user's pipeline (pitched, contacted, quoted, won and so on) or marked
+    "Do not contact" are never brought back. With only_signals, brand-new leads are left out too,
+    unless a buyer has newly listed them.
+    """
+    today = today or dt.date.today()
+    out = []
+    for r in dedupe(records):
+        seen = next((previous[k] for k in record_keys(r) if k in previous), None)
+        if seen is None:
+            if not only_signals:
+                out.append({**r, "_change": "New lead"})
+            elif r.get("trigger_type") == "new supplier listing" and trigger_is_fresh(r, today):
+                out.append({**r, "_change": f"New buyer listing: {'; '.join(r.get('listed_by_buyers') or [])}"})
+            continue
+        if seen["status"].strip().casefold() in IN_PIPELINE:
+            continue
+        new_buyers = [b for b in r.get("listed_by_buyers") or [] if fold(b) not in seen.get("buyers", set())]
+        windows = renewal_windows(r, today)
+        if new_buyers:
+            out.append({**r, "_change": f"New buyer listing: {'; '.join(new_buyers)}"})
+        elif windows and windows[0][1] == "due" and "renewal due" not in seen["renewal"]:
+            out.append({**r, "_change": "Renewal newly due"})
+        elif expiry_flag(r, today).startswith("Hot") and not seen["expiry"].startswith("Hot"):
+            out.append({**r, "_change": "Certificate expiry newly 3 to 6 months away"})
+    return out
+
+
+def recheck_rows(records: list[dict], today: dt.date | None = None) -> list[dict]:
+    """Leads to look at again: renewal due, coming up or lapsed, certificate expiry soon or past, or seen long ago."""
+    today = today or dt.date.today()
+    out = []
+    for r in dedupe(records):
+        reasons = []
+        windows = renewal_windows(r, today)
+        if windows and windows[0][1] != "current":
+            reasons.append(f"{windows[0][0]} renewal {windows[0][1]}")
+        if expiry_flag(r, today):
+            reasons.append("certificate " + expiry_flag(r, today).split(":")[0].lower())
+        try:
+            if (today - dt.date.fromisoformat(str(r.get("date_seen")))).days > 365:
+                reasons.append("seen over a year ago")
+        except ValueError:
+            pass
+        if reasons:
+            out.append({**r, "_change": "Recheck: " + "; ".join(reasons)})
+    return out
+
+
+# --------------------------------------------------------------------------
+# Buying triggers: new supplier listings
+
+NAME_HEADERS = ("facility name", "factory name", "supplier name", "name", "facility", "factory", "supplier")
+
+
+def read_supplier_list(path: str | Path) -> list[dict]:
+    """Read a saved copy of a buyer's published supplier list (CSV, XLSX or one name per line)."""
+    import csv
+
+    path = Path(path)
+    if not path.exists():
+        raise InputError(f"{path}: supplier list not found")
+    if path.suffix.lower() in (".xlsx", ".xlsm"):
+        from openpyxl import load_workbook
+        rows = [list(r) for r in load_workbook(path, read_only=True, data_only=True).active.iter_rows(values_only=True)]
+    elif path.suffix.lower() in (".csv", ".tsv"):
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+        rows = list(csv.reader(text.splitlines(), delimiter="\t" if path.suffix.lower() == ".tsv" else ","))
+    else:
+        return [{"company": line.strip(), "country": ""} for line in
+                path.read_text(encoding="utf-8-sig", errors="replace").splitlines() if line.strip()]
+    if not rows:
+        return []
+    header = [fold(h) for h in rows[0]]
+    name_col = next((header.index(h) for h in NAME_HEADERS if h in header), None)
+    if name_col is None:
+        raise InputError(f"{path}: no facility or supplier name column found (looked for: {', '.join(NAME_HEADERS)})")
+    country_col = header.index("country") if "country" in header else None
+    out = []
+    for row in rows[1:]:
+        if name_col < len(row) and row[name_col]:
+            country = row[country_col] if country_col is not None and country_col < len(row) else ""
+            out.append({"company": str(row[name_col]).strip(), "country": str(country or "").strip()})
+    return out
+
+
+def new_supplier_candidates(old: list[dict], new: list[dict], buyer: str, source_url: str,
+                            seen_on: str) -> list[dict]:
+    """Facilities on the new copy of a buyer's list that were not on the old copy."""
+    before = {(company_key(r["company"]), fold(r["country"])) for r in old}
+    out = []
+    for r in new:
+        key = (company_key(r["company"]), fold(r["country"]))
+        if key not in before:
+            before.add(key)
+            out.append({
+                "kind": "factory", "company": r["company"], "country": r["country"],
+                "listed_by_buyers": [buyer], "listed_by_buyers_source_url": source_url,
+                "trigger_type": "new supplier listing", "trigger_detail": f"newly listed by {buyer}",
+                "trigger_source_url": source_url, "trigger_date": seen_on,
+            })
+    return out
+
+
+# --------------------------------------------------------------------------
+# Checkpoints: a JSONL log so long runs can stop and resume
+
+def checkpoint_append(log: str | Path, entry: dict) -> None:
+    Path(log).parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), **entry},
+                            ensure_ascii=False) + "\n")
+
+
+def checkpoint_read(log: str | Path) -> tuple[list[dict], list[str], int]:
+    """Records (later entries for the same company replace earlier ones), queries done, bad lines skipped."""
+    if not Path(log).exists():
+        return [], [], 0
+    records: dict[str, dict] = {}
+    queries: list[str] = []
+    bad = 0
+    for line in Path(log).read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            bad += 1
+            continue
+        if entry.get("type") == "record" and isinstance(entry.get("record"), dict):
+            rec = entry["record"]
+            records[name_key(normalise(rec))] = rec
+        elif entry.get("type") == "query" and isinstance(entry.get("query"), str):
+            if entry["query"] not in queries:
+                queries.append(entry["query"])
+        else:
+            bad += 1
+    return list(records.values()), queries, bad
 
 
 # --------------------------------------------------------------------------
@@ -1118,6 +1780,61 @@ def check_contacts(records: list[dict], sleep: float = 3.0, fetcher=fetch, robot
 
 
 # --------------------------------------------------------------------------
+# Email domain check: DNS only. No connection to any mail server, no test message.
+
+def _mx_lookup(domain: str) -> str:
+    """'mail server found', 'no mail server found' or 'domain not found'. Needs dnspython."""
+    try:
+        import dns.resolver
+    except ImportError:
+        raise InputError("check-emails needs dnspython: python3 -m pip install -r requirements.txt")
+    try:
+        dns.resolver.resolve(domain, "MX", lifetime=10)
+        return "mail server found"
+    except dns.resolver.NXDOMAIN:
+        return "domain not found"
+    except (dns.resolver.NoAnswer, dns.resolver.NoNameservers):
+        try:  # with no MX record, mail can still go to the domain's own address (RFC 5321)
+            dns.resolver.resolve(domain, "A", lifetime=10)
+            return "mail server found"
+        except Exception:
+            return "no mail server found"
+
+
+def check_emails(records: list[dict], lookup=_mx_lookup) -> list[str]:
+    """Set email_check on each record from its first email's domain. Sends nothing."""
+    log, cache = [], {}
+    for rec in records:
+        emails = as_list(rec.get("emails"))
+        if not emails:
+            continue
+        bad = [e for e in emails if not EMAIL_RE.match(e)]
+        if bad:
+            rec["email_check"] = "not checked"
+            log.append(f"{rec.get('company')}: not a valid address: {', '.join(bad)}")
+            continue
+        results = []
+        for e in emails:
+            domain = e.rsplit("@", 1)[1].lower()
+            if domain in FREE_MAIL_DOMAINS:
+                results.append("free-mail provider")
+                continue
+            if domain not in cache:
+                try:
+                    cache[domain] = lookup(domain)
+                except InputError:
+                    raise
+                except Exception as exc:
+                    cache[domain] = "not checked"
+                    log.append(f"{rec.get('company')}: could not look up {domain} ({exc})")
+            results.append(cache[domain])
+        order = ("domain not found", "no mail server found", "not checked", "free-mail provider", "mail server found")
+        rec["email_check"] = min(results, key=order.index)
+        log.append(f"{rec.get('company')}: {rec['email_check']}")
+    return log
+
+
+# --------------------------------------------------------------------------
 # robots.txt
 
 def robots_allowed(url: str, user_agent: str = USER_AGENT, robots_txt: str | None = None,
@@ -1179,12 +1896,50 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("-o", "--out", required=True)
     d.add_argument("--finder-notes", help="finder notes from dedupe, added back to the Notes column")
     d.add_argument("--keep-followups", help="earlier workbook whose Owner, Status and follow-up columns to keep")
+    d.add_argument("--only-signals", action="store_true",
+                   help="weekly mode: only renewals newly due, expiries newly hot and new buyer listings")
+
+    ce = sub.add_parser("check-emails", help="check each email's domain has a mail server (no messages are sent)")
+    ce.add_argument("records")
+    ce.add_argument("-o", "--out", help="write updated records here (default: print only)")
 
     e = sub.add_parser("export-csv", help="write a workbook's leads to one CSV for your CRM")
     e.add_argument("workbook")
     e.add_argument("-o", "--out", required=True)
     e.add_argument("--include-do-not-contact", action="store_true",
                    help="also write rows whose Status is 'Do not contact' (left out by default)")
+    e.add_argument("--preset", choices=CRM_PRESETS, default="generic",
+                   help="column layout: generic (every column), hubspot or pipedrive")
+
+    dm = sub.add_parser("demo", help="rebuild examples/demo-workbook.xlsx from the made-up sample")
+    dm.add_argument("-o", "--out", default=str(DEMO_FILE))
+
+    rc = sub.add_parser("recheck", help="list leads whose renewal or certificate needs another look")
+    rc.add_argument("records")
+    rc.add_argument("-o", "--out", help="also write them to a workbook")
+
+    ns = sub.add_parser("new-suppliers", help="facilities newly added to a buyer's published supplier list")
+    ns.add_argument("--old", required=True, help="the saved earlier copy of the list")
+    ns.add_argument("--new", required=True, help="the saved current copy of the list")
+    ns.add_argument("--buyer", required=True)
+    ns.add_argument("--source-url", required=True, help="where the buyer publishes the list")
+    ns.add_argument("--date", help="date the new copy was saved (default: today)")
+    ns.add_argument("-o", "--out", required=True)
+
+    cp = sub.add_parser("checkpoint", help="log progress so a long run can resume")
+    cp.add_argument("log", help="the run's JSONL log, for example leads/run.jsonl")
+    cp_action = cp.add_mutually_exclusive_group(required=True)
+    cp_action.add_argument("--add", help="JSON file with one record or a list of records to log")
+    cp_action.add_argument("--query", help="a search query that has been run")
+    cp_action.add_argument("--status", action="store_true", help="show what the log holds")
+    cp_action.add_argument("--export", help="write the logged records to a JSON file for validate")
+
+    pl = sub.add_parser("pipeline", help="one command: prepare for the head review, or finish after it")
+    pl.add_argument("records")
+    pl.add_argument("--out-dir", default="leads")
+    pl.add_argument("--previous", help="earlier workbook for the new-leads file (default: the last workbook in --out-dir)")
+    pl.add_argument("--only-signals", action="store_true",
+                    help="weekly mode: the new-leads file holds only renewals newly due, expiries newly hot and new buyer listings")
 
     q = sub.add_parser("queries", help="print search queries for an industrial hub, in English and the local language")
     q.add_argument("--hub", help="hub name, for example Tiruppur; leave out to list hubs")
@@ -1205,6 +1960,72 @@ def main(argv: list[str] | None = None) -> int:
     except InputError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+
+
+def run_pipeline(records_path: str, out_dir: str, previous: str | None = None, only_signals: bool = False) -> int:
+    """Prepare: check and de-duplicate for the head reviewer. Finish: check, build, diff and export."""
+    import shutil
+
+    out = Path(out_dir)
+    records, scope = load_records(records_path)
+    if any(not r.get("verification_status") for r in records):
+        errors, warnings = validate_all(records, require_review=False)
+        _print_findings(errors, warnings)
+        if errors:
+            print(f"{len(errors)} error(s); fix them and run again.", file=sys.stderr)
+            return 1
+        review = out / "for-review.json"
+        rows, notes, removed = split_for_review(dedupe(records))
+        write_json(review, {"scope": scope, "records": rows})
+        write_json(f"{review}.finder-notes.json", notes)
+        print(f"Step 1 of 2 done: {len(rows)} record(s) ready for the head reviewer in {review}.")
+        if removed:
+            print(f"Removed {removed} verification field(s) the finder had filled in.")
+        print("Next: the head reviewer checks each record (SKILL.md section 6), runs")
+        print(f"  python3 scripts/salesman.py check-contacts {review} -o {out / 'reviewed.json'}")
+        print(f"sets a verification status on every record in {out / 'reviewed.json'}, then runs")
+        print(f"  python3 scripts/salesman.py pipeline {out / 'reviewed.json'} --out-dir {out}")
+        return 0
+
+    errors, warnings = validate_all(records)
+    _print_findings(errors, warnings)
+    if errors:
+        print(f"{len(errors)} error(s); nothing written.", file=sys.stderr)
+        return 1
+    rows = dedupe(records)
+    notes_file = out / "for-review.json.finder-notes.json"
+    if notes_file.exists():
+        notes = read_json(notes_file)
+        if isinstance(notes, dict):
+            rows = attach_notes(rows, notes)
+    merged_errors, _ = validate_all(rows)
+    if merged_errors:
+        _print_findings(merged_errors, [])
+        print("Merged duplicates break the rules above; review them again. Nothing written.", file=sys.stderr)
+        return 1
+
+    workbook = out / "salesman-leads.xlsx"
+    backup = out / "salesman-leads.previous.xlsx"
+    followups = {}
+    if workbook.exists():
+        followups = read_followups(workbook)
+        shutil.copyfile(workbook, backup)
+        print(f"kept your follow-up columns; the old workbook is saved as {backup}")
+    counts = write_workbook(rows, workbook, scope, followups=followups)
+    for name, n in counts.items():
+        print(f"{name}: {n}")
+    print(f"wrote {workbook}")
+
+    prev = Path(previous) if previous else (backup if backup.exists() else None)
+    if prev:
+        fresh = diff_rows(rows, read_previous(prev), only_signals=only_signals)
+        new_book = out / "new-leads.xlsx"
+        write_workbook(fresh, new_book, scope, followups=followups,
+                       title_note=f"New leads and newly urgent renewals, compared with {prev.name}")
+        print(f"wrote {new_book} ({len(fresh)} new or newly urgent)")
+    written, skipped = export_csv(workbook, out / "crm.csv")
+    print(f"wrote {out / 'crm.csv'} ({written} row(s); {skipped} 'Do not contact' left out)")
+    return 0
 
 
 def write_json(path: str | Path, data) -> None:
@@ -1228,8 +2049,76 @@ def _run(args) -> int:
         print("allowed" if ok else "disallowed")
         return 0 if ok else 1
 
+    if args.cmd == "demo":
+        counts = build_demo(args.out)
+        print(f"wrote {args.out} ({sum(counts.values())} made-up row(s))")
+        return 0
+
+    if args.cmd == "recheck":
+        records, scope = load_records(args.records)
+        rows = recheck_rows(records)
+        for r in rows:
+            print(f"{r['company']} ({r['country']}): {r['_change'].removeprefix('Recheck: ')}")
+        print(f"{len(rows)} lead(s) to look at again")
+        if args.out and rows:
+            write_workbook(rows, args.out, scope, title_note="Leads to recheck")
+            print(f"wrote {args.out}")
+        return 0
+
+    if args.cmd == "new-suppliers":
+        seen_on = args.date or dt.date.today().isoformat()
+        try:
+            dt.date.fromisoformat(seen_on)
+        except ValueError:
+            raise InputError("--date must be YYYY-MM-DD")
+        if not is_url(args.source_url) or is_blocked(args.source_url, load_blocked_domains()):
+            raise InputError("--source-url must be an http(s) page that is not on the blocked-domain list")
+        found = new_supplier_candidates(read_supplier_list(args.old), read_supplier_list(args.new),
+                                        args.buyer, args.source_url, seen_on)
+        write_json(args.out, {
+            "note": "Leads to research, not finished records. Each still needs its own public claim, sources "
+                    "and the head review before it goes in a workbook.",
+            "candidates": found,
+        })
+        print(f"wrote {args.out} ({len(found)} newly listed)")
+        return 0
+
+    if args.cmd == "checkpoint":
+        if args.add:
+            data = read_json(args.add)
+            items = data if isinstance(data, list) else [data]
+            if not all(isinstance(x, dict) for x in items):
+                raise InputError(f"{args.add}: expected a record or a list of records")
+            for rec in items:
+                checkpoint_append(args.log, {"type": "record", "record": rec})
+            print(f"logged {len(items)} record(s)")
+        elif args.query:
+            checkpoint_append(args.log, {"type": "query", "query": args.query})
+            print("logged query")
+        else:
+            records, queries, bad = checkpoint_read(args.log)
+            if args.export:
+                write_json(args.export, records)
+                print(f"wrote {args.export} ({len(records)} record(s))")
+            else:
+                by: dict[str, int] = {}
+                for r in records:
+                    k = f"{r.get('kind', '?')} / {r.get('country', '?')}"
+                    by[k] = by.get(k, 0) + 1
+                print(f"{len(records)} record(s), {len(queries)} query(ies) done")
+                for k, n in sorted(by.items()):
+                    print(f"  {k}: {n}")
+                for q in queries:
+                    print(f"  done: {q}")
+            if bad:
+                print(f"skipped {bad} unreadable line(s) in {args.log}")
+        return 0
+
+    if args.cmd == "pipeline":
+        return run_pipeline(args.records, args.out_dir, args.previous, args.only_signals)
+
     if args.cmd == "export-csv":
-        written, skipped = export_csv(args.workbook, args.out, args.include_do_not_contact)
+        written, skipped = export_csv(args.workbook, args.out, args.include_do_not_contact, args.preset)
         print(f"wrote {args.out} ({written} row(s); {skipped} 'Do not contact' row(s) left out)")
         return 0
 
@@ -1241,6 +2130,16 @@ def _run(args) -> int:
             return 0
         for line in hub_queries(args.hub, [x.strip() for x in args.standards.split(",") if x.strip()], hubs):
             print(line)
+        return 0
+
+    if args.cmd == "check-emails":
+        data = read_json(args.records)
+        records, _ = split_records(data)
+        for line in check_emails(records):
+            print(line)
+        if args.out:
+            write_json(args.out, data)
+            print(f"wrote {args.out}")
         return 0
 
     if args.cmd == "check-contacts":
@@ -1255,6 +2154,9 @@ def _run(args) -> int:
 
     records, scope = load_records(args.records)
     before_review = getattr(args, "before_review", False) or args.cmd == "dedupe"
+    if not before_review and scope.get("review_method") not in REVIEW_METHODS:
+        print("warning: scope.review_method is not set to 'separate agent' or 'self-review'; "
+              "the workbook will say the review method was not stated")
     errors, warnings = validate_all(records, require_review=not before_review)
     _print_findings(errors, warnings)
     if errors:
@@ -1279,7 +2181,7 @@ def _run(args) -> int:
     if args.cmd == "build":
         rows = dedupe(records)
     else:
-        rows = new_only(records, read_previous_keys(args.previous))
+        rows = diff_rows(records, read_previous(args.previous), only_signals=args.only_signals)
     if args.finder_notes:
         notes = read_json(args.finder_notes)
         if not isinstance(notes, dict):
@@ -1290,12 +2192,13 @@ def _run(args) -> int:
         _print_findings(merged_errors, [])
         print("Merged duplicates break the rules above; review them again. Nothing written.", file=sys.stderr)
         return 1
-    followups = read_followups(args.keep_followups) if args.keep_followups else {}
+    keep = args.keep_followups or (args.previous if args.cmd == "diff" else None)
+    followups = read_followups(keep) if keep else {}
     if args.cmd == "build":
         counts = write_workbook(rows, args.out, scope, followups=followups)
     else:
         counts = write_workbook(rows, args.out, scope, followups=followups,
-                                title_note=f"New records only, compared with {Path(args.previous).name}")
+                                title_note=f"New leads and newly urgent renewals, compared with {Path(args.previous).name}")
     for name, n in counts.items():
         print(f"{name}: {n}")
     print(f"wrote {args.out} ({len(rows)} row(s))")

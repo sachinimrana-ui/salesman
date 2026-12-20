@@ -19,6 +19,7 @@ jobs:
       - run: pytest -q
       - name: No lead data in the repository
         run: |
-          if git ls-files | grep -Ei '\.(xlsx|xls|csv)$|^leads/'; then
-            echo "Lead data files must not be committed." && exit 1
+          bad=$(git ls-files | grep -Ei '\.(xlsx|xls|xlsm|csv|tsv|json|jsonl)$|^leads/' | grep -vx 'examples/sample_leads.json' || true)
+          if [ -n "$bad" ]; then
+            echo "Lead data files must not be committed:" && echo "$bad" && exit 1
           fi

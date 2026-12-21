@@ -26,7 +26,8 @@ guardrails in `references/guardrails.md`.
 3. **More hubs and languages:** Tamil, Gujarati, Bengali, Hindi and Vietnamese
    terms need checking by native speakers; Cambodia, Pakistan, Sri Lanka and
    Turkey hubs are missing.
-4. **SMETA 7.0 support:** once Sedex confirms the dates, add a checklist and
+4. **SMETA 7.0 support:** the standards watch now lists it as Date not
+   announced; once Sedex confirms the dates, add a checklist and
    update `config/renewal_cycles.json` and `config/market_rules.json`.
 5. **Evals runner:** a small script that runs `evals/evals.json` against an
    agent and records the results.

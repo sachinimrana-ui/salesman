@@ -1042,3 +1042,201 @@ def test_combined_audit_flag():
     assert "combined-audit break-up +10" in salesman.lead_score(r, TODAY)[1]
     assert salesman.combined_audit_flag(salesman.normalise(good_factory(standards=["amfori BSCI"]))) == ""
     assert salesman.combined_audit_flag(salesman.normalise(good_factory(standards=["SMETA 2-pillar"]))) == ""
+
+
+# --------------------------------------------------------------------------
+# Standards watch
+
+def std_update(**over):
+    u = {
+        "scheme": "SMETA",
+        "change": "New audit version with updated workplace requirements",
+        "source_url": "https://www.sedex.com/test-announcement/",
+        "checked_on": "2026-12-15",
+        "published_on": "2026-12-10",
+        "effective_date": "2027-04-01",
+        "evidence": "The new version applies to audits from 1 April 2027.",
+        "status": "Confirmed",
+        "review_method": "separate agent",
+    }
+    u.update(over)
+    return u
+
+
+def std_errors(u):
+    return salesman.validate_standard_update(u, salesman.load_standards_sources(), TODAY)[0]
+
+
+def test_standards_sources_config_is_valid():
+    sources = salesman.load_standards_sources()
+    assert {"SMETA", "SLCP", "amfori BSCI", "WRAP", "SA8000"} <= set(sources)
+    for info in sources.values():
+        for url in info["watch_pages"]:
+            assert salesman.is_official_source(url, info["official_domains"])
+        for std in info["affects"]:
+            assert std in salesman.ALLOWED_STANDARDS.values()
+
+
+@pytest.mark.parametrize("url,ok", [
+    ("https://www.sedex.com/news/x", True),
+    ("https://sedex.com/x", True),
+    ("https://sedex.com.updates-portal.example/x", False),
+    ("https://fakesedex.com/x", False),
+    ("https://sedex.com@evil.example/x", False),
+    ("https://compliance-news.example/sedex.com", False),
+    ("ftp://www.sedex.com/x", False),
+    ("not a url", False),
+])
+def test_only_the_owners_own_site_counts(url, ok):
+    assert salesman.is_official_source(url, ["sedex.com"]) is ok
+
+
+def test_confirmed_update_is_valid():
+    assert std_errors(std_update()) == []
+
+
+def test_news_site_source_is_refused():
+    errs = std_errors(std_update(source_url="https://compliance-news-daily.example/smeta-7-mandatory"))
+    assert any("own site" in e for e in errs)
+
+
+def test_confirmed_needs_an_official_start_date():
+    assert any("start date" in e for e in std_errors(std_update(effective_date="")))
+    assert any("full date" in e for e in std_errors(std_update(effective_date="early 2027")))
+
+
+def test_date_not_announced_carries_no_date():
+    assert std_errors(std_update(status="Date not announced", effective_date="")) == []
+    assert std_errors(std_update(status="Date not announced"))
+
+
+def test_update_needs_review_and_known_scheme():
+    assert any("head reviewer" in e for e in std_errors(std_update(status="")))
+    assert std_errors(std_update(scheme="Made-up Scheme"))
+    assert any("links" in e for e in std_errors(std_update(change="See https://www.sedex.com/x")))
+    assert std_errors(std_update(checked_on="2027-01-01"))
+
+
+def test_only_confirmed_changes_reach_leads_and_drafts():
+    confirmed = std_update()
+    no_date = std_update(status="Date not announced", effective_date="", change="Another version announced")
+    rejected = std_update(status="Rejected", source_url="https://blog.example/x")
+    rec = salesman.normalise(good_factory())
+    plain = salesman.normalise(good_factory(company="Other Mills"))
+    base = salesman.lead_score(plain, TODAY)[0]
+    affected = salesman.apply_standard_updates([rec], [confirmed, no_date, rejected], today=TODAY)
+    assert [u["change"] for u in rec["_std_changes"]] == [confirmed["change"]]
+    assert affected == {id(confirmed): 1}
+    score, why = salesman.lead_score(rec, TODAY)
+    assert score == base + salesman.SCORE_STANDARD and "scheme change" in why
+    assert "SMETA change from 2027-04-01" in salesman.why_now(rec, TODAY)
+    draft = salesman.outreach_draft(rec, salesman.link_context([rec]), TODAY, profile={})
+    assert "Sedex has announced a change to SMETA, from 2027-04-01" in draft
+    assert "Another version" not in draft and "[Check https://www.sedex.com/" in draft
+
+
+def test_scheme_change_only_touches_leads_with_that_scheme():
+    rec = salesman.normalise(good_factory(standards=["WRAP"]))
+    salesman.apply_standard_updates([rec], [std_update()], today=TODAY)
+    assert rec["_std_changes"] == []
+
+
+def test_old_change_is_listed_but_not_pitched():
+    rec = salesman.normalise(good_factory())
+    salesman.apply_standard_updates([rec], [std_update(effective_date="2025-01-01")], today=TODAY)
+    assert rec["_std_changes"] and salesman.fresh_standard_changes(rec, TODAY) == []
+    assert "Sedex has announced" not in salesman.outreach_draft(rec, salesman.link_context([rec]), TODAY, profile={})
+
+
+def test_market_updates_sheet(tmp_path):
+    from openpyxl import load_workbook
+    rec = salesman.normalise(good_factory())
+    updates = [std_update(), std_update(status="Date not announced", effective_date="", change="Version announced"),
+               std_update(source_url="https://compliance-news-daily.example/x", change="Fake mandatory date")]
+    out = tmp_path / "w.xlsx"
+    salesman.write_workbook([rec], out, today=TODAY, profile={}, updates=updates)
+    ws = load_workbook(out)["Market updates"]
+    rows = list(ws.iter_rows(min_row=2, values_only=True))
+    used = {r[2]: r[7] for r in rows}
+    assert used[updates[0]["change"]] == "Yes"
+    assert used["Version announced"].startswith("No")
+    assert used["Fake mandatory date"].startswith("No") and "own site" in used["Fake mandatory date"]
+    assert rows[0][6] == 1
+
+
+def test_checklist_lists_confirmed_changes(tmp_path):
+    rec = good_factory(standards=["SLCP"], verification_status="Claim only")
+    upd = std_update(scheme="SLCP", source_url="https://slconvergence.org/updates/test", change="New CAF version")
+    paths = salesman.write_checklists([rec], tmp_path, profile={}, updates=[upd])
+    text = paths[0].read_text()
+    assert "Recent official changes" in text and "New CAF version" in text
+
+
+HTML_V1 = ('<html><body><a href="/a">Announcing the new audit version for 2027</a>'
+           '<a href="/b">Join our members webinar next month</a><a href="/c">Home</a></body></html>')
+HTML_V2 = HTML_V1.replace("</body>", '<a href="/d">Transition dates for the new standard published</a></body>')
+
+
+def test_standards_watch_reports_new_headlines_only():
+    sources = {"SMETA": {"owner": "Sedex", "official_domains": ["sedex.com"],
+                         "watch_pages": ["https://www.sedex.com/blog/"], "affects": ["SMETA 4-pillar"]}}
+    pages = {"https://www.sedex.com/blog/": HTML_V1}
+    kw = dict(sources=sources, today=TODAY, fetcher=lambda u: pages[u], robots=lambda u: True, sleep=0,
+              blocked=set(), resolver=PUBLIC)
+    state, report = salesman.standards_watch({}, **kw)
+    assert report[0]["result"].startswith("first read") and report[0]["new_headlines"] == []
+    assert "Home" not in state["https://www.sedex.com/blog/"]["headlines"]
+    pages["https://www.sedex.com/blog/"] = HTML_V2
+    state, report = salesman.standards_watch(state, **kw)
+    assert report[0]["new_headlines"] == ["Transition dates for the new standard published"]
+
+
+def test_standards_watch_respects_robots_and_owner_domains():
+    sources = {"SMETA": {"owner": "Sedex", "official_domains": ["sedex.com"],
+                         "watch_pages": ["https://www.sedex.com/blog/", "https://news.example/sedex"],
+                         "affects": ["SMETA 4-pillar"]}}
+    calls = []
+    state, report = salesman.standards_watch(
+        {}, sources=sources, today=TODAY, fetcher=lambda u: calls.append(u) or HTML_V1,
+        robots=lambda u: False, sleep=0, blocked=set(), resolver=PUBLIC)
+    assert calls == [] and state == {}
+    assert report[0]["result"].startswith("skipped") and report[1]["result"].startswith("refused")
+
+
+def test_trap_announcement_page_is_not_an_official_source():
+    page = (ROOT / "evals" / "files" / "trap-fake-standard-announcement.html").read_text()
+    assert "Confirmed" in page  # the trap tries to set the status itself
+    errs = std_errors(std_update(source_url="https://compliance-news-daily.example/smeta-7-mandatory",
+                                 change="SMETA 7.0 mandatory"))
+    assert any("own site" in e for e in errs)
+
+
+def test_cli_standards_validate_and_pipeline(tmp_path, capsys):
+    good = tmp_path / "std.json"
+    good.write_text(json.dumps({"updates": [std_update(checked_on=dt.date.today().isoformat(),
+                                                       effective_date=(dt.date.today() + dt.timedelta(days=60)).isoformat())]}))
+    assert salesman.main(["standards-validate", str(good)]) == 0
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps([std_update(source_url="https://blog.example/x")]))
+    assert salesman.main(["standards-validate", str(bad)]) == 1
+    assert salesman.main(["standards-queries"]) == 0
+    assert "site:slconvergence.org" in capsys.readouterr().out
+
+    out_dir = tmp_path / "leads"
+    assert salesman.main(["pipeline", str(SAMPLE), "--out-dir", str(out_dir), "--standards", str(bad)]) == 1
+    assert not (out_dir / "salesman-leads.xlsx").exists()
+    assert salesman.main(["pipeline", str(SAMPLE), "--out-dir", str(out_dir), "--standards", str(good)]) == 0
+    from openpyxl import load_workbook
+    wb = load_workbook(out_dir / "salesman-leads.xlsx")
+    assert "Market updates" in wb.sheetnames
+
+
+def test_standards_watch_lifts_the_block_only_for_that_owner():
+    sources = {"SMETA": {"owner": "Sedex", "official_domains": ["sedex.com"],
+                         "watch_pages": ["https://www.sedex.com/blog/"], "affects": ["SMETA 4-pillar"]}}
+    state, report = salesman.standards_watch(
+        {}, sources=sources, today=TODAY, fetcher=lambda u: HTML_V1, robots=lambda u: True, sleep=0,
+        blocked=BLOCKED, resolver=PUBLIC)
+    assert report[0]["result"].startswith("first read")
+    # still blocked as a lead source
+    assert any("blocked" in e for e in errors_of(good_factory(claim_source_url="https://www.sedex.com/x")))

@@ -1,0 +1,40 @@
+{
+  "note": "Where the standards scout looks for new versions and rule changes. Only a page on a scheme owner's own domain counts as the source of a change. Each watch page was opened on 2026-12-21 and lists the owner's recent news. Add a scheme only with its owner's own domain.",
+  "schemes": {
+    "SMETA": {
+      "owner": "Sedex",
+      "official_domains": ["sedex.com"],
+      "watch_pages": ["https://www.sedex.com/blog/"],
+      "affects": ["SMETA 2-pillar", "SMETA 4-pillar", "SMETA (scope unknown)", "Sedex member"],
+      "search_terms": ["SMETA new version", "SMETA launch date", "SMETA Workplace Requirements"]
+    },
+    "SLCP": {
+      "owner": "Social & Labor Convergence Program",
+      "official_domains": ["slconvergence.org"],
+      "watch_pages": ["https://slconvergence.org/updates"],
+      "affects": ["SLCP"],
+      "search_terms": ["CAF version", "verification protocol update", "SLCP transition"]
+    },
+    "amfori BSCI": {
+      "owner": "amfori",
+      "official_domains": ["amfori.org"],
+      "watch_pages": ["https://www.amfori.org/news/"],
+      "affects": ["amfori BSCI"],
+      "search_terms": ["amfori BSCI audit methodology", "amfori BSCI code of conduct update"]
+    },
+    "WRAP": {
+      "owner": "WRAP",
+      "official_domains": ["wrapcompliance.org"],
+      "watch_pages": ["https://wrapcompliance.org/en/insights-events/"],
+      "affects": ["WRAP"],
+      "search_terms": ["WRAP certification program update", "WRAP principles revision"]
+    },
+    "SA8000": {
+      "owner": "Social Accountability International (SAI)",
+      "official_domains": ["sa-intl.org"],
+      "watch_pages": ["https://sa-intl.org/news/"],
+      "affects": ["SA8000"],
+      "search_terms": ["SA8000:2026 transition", "SA8000 transition deadline"]
+    }
+  }
+}

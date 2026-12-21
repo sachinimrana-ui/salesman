@@ -108,6 +108,9 @@ Ask your agent in plain words, for example:
 > Run salesman's weekly check for Indonesia: only renewals newly due and
 > factories a buyer has newly listed.
 
+> Run salesman's standards watch: any new SMETA, SLCP, WRAP, amfori BSCI or
+> SA8000 versions, and which of my leads they affect.
+
 Behind the scenes, two runs of one command do the work:
 
 ```bash
@@ -134,6 +137,9 @@ All commands:
 | `export-csv` | One CSV for your CRM: `--preset generic`, `hubspot` or `pipedrive` |
 | `robots` | Checks a site's robots.txt |
 | `demo` | Rebuilds the demo workbook from the made-up sample |
+| `standards-watch` | Reads each scheme owner's news page and lists headlines new since the last run |
+| `standards-queries` | Web searches limited to each scheme owner's own site |
+| `standards-validate` | Checks recorded scheme changes: owner's own site, official dates, head review |
 
 ## How leads are checked
 
@@ -175,6 +181,36 @@ workbook's About sheet says so.
   pitch. Never recorded for SMETA or SLCP, whose auditors aren't public.
 - `config/market_rules.json` lists the scheme and regulation changes the
   scoring relies on, each with its source and the date it was checked.
+
+- **Scheme changes**: a new version or rule change, confirmed on the
+  owner's own site with its start date, adds 10 to the score of every lead that
+  claims that scheme, from a year before it starts to 180 days after. It also
+  goes into Why now, the outreach draft (with a note to check the source) and
+  the readiness checklist. See the next section.
+
+## Standards watch
+
+A standards scout agent watches the news pages of Sedex (SMETA), SLCP, amfori,
+WRAP and SAI (SA8000), listed in `config/standards_sources.json`, and searches
+only those owners' own sites. Each change it finds goes to the head reviewer,
+who re-opens the owner's page and sets one status:
+
+| Status | Used how |
+|---|---|
+| Confirmed | The owner's own page gives the change and the date it starts. Used in scores, drafts and checklists. |
+| Date not announced | Announced, but no official start date. Listed on the Market updates sheet only. |
+| Rejected | Not on the owner's own site, or only a news site, blog or look-alike domain says it. |
+
+```bash
+python3 scripts/salesman.py standards-watch            # new headlines on the owners' news pages
+python3 scripts/salesman.py standards-validate leads/standards-updates.json
+python3 scripts/salesman.py pipeline leads/reviewed.json   # picks up leads/standards-updates.json
+```
+
+The workbook's Market updates sheet lists every change, its status, its
+source, how many leads it affects and whether the drafts use it. As of
+2026-12-20, Sedex had announced SMETA 7.0 with no launch date, so the watch
+would list it as Date not announced and not pitch it.
 
 There's no built-in Open Supply Hub lookup. Its API needs an account and a
 trial or paid package, and its terms restrict combining it with other

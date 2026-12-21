@@ -3,6 +3,8 @@
 # Add to this list freely; remove only with a reason in the pull request.
 
 # Audit and certification platforms: member and report data is not for prospecting.
+# The one exception: the standards watch reads the public news pages listed in
+# config/standards_sources.json, to learn about new scheme versions. Never a lead source.
 sedex.com
 sedexglobal.com
 slconvergence.org

@@ -51,6 +51,25 @@ one company.
 Put `review_method` (`separate agent` or `self-review`) in the file's `scope`
 object after the head review. The workbook's About sheet reports it.
 
+## Scheme changes (`leads/standards-updates.json`)
+
+A list of changes, or an object with an `updates` list. The standards scout
+fills in everything but `status`; the head reviewer sets `status` after
+re-opening `source_url`. See SKILL.md section 8.
+
+| Field | Format | Required | Notes |
+|---|---|---|---|
+| `scheme` | `SMETA`, `SLCP`, `amfori BSCI`, `WRAP`, `SA8000` | yes | A scheme in `config/standards_sources.json`. |
+| `change` | text, 200 characters at most | yes | What changed, in your own words. No links. |
+| `source_url` | URL | yes | A page on the scheme owner's own domain. Anything else is refused. |
+| `checked_on` | `YYYY-MM-DD` | yes | When the page was read. A warning after 90 days. |
+| `published_on` | `YYYY-MM-DD` | no | The date on the owner's page, if it shows one. |
+| `effective_date` | `YYYY-MM-DD` | for Confirmed | The start date the owner's page gives. Never estimated. |
+| `evidence` | text, 25 words at most | for Confirmed | A short quote from the owner's page. |
+| `status` | `Confirmed`, `Date not announced`, `Rejected` | yes, after review | Only Confirmed changes reach scores, drafts and checklists. |
+| `review_method` | `separate agent`, `self-review` | for Confirmed | Who reviewed it. |
+| `reviewer_notes` | text | no | Why a change was not confirmed. |
+
 ## Example
 
 See `examples/sample_leads.json`. All names, numbers and addresses there are

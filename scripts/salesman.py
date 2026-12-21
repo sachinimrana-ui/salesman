@@ -104,7 +104,7 @@ SHARED_HOSTS = {
     "made-in-china.com", "globalsources.com", "indotrading.com", "justdial.com", "sites.google.com",
     "wixsite.com", "blogspot.com", "wordpress.com", "business.site", "linktr.ee",
 }
-RESERVED_SHEETS = {"about this file", "sources", "call list", "trips"}
+RESERVED_SHEETS = {"about this file", "sources", "call list", "trips", "market updates"}
 TEXT_FIELDS = (
     "kind", "company", "country", "city", "state", "sector", "requirements", "claim_evidence",
     "claim_source_url", "cert_or_audit_date", "contact_person", "contact_role", "website", "contact_page",
@@ -149,6 +149,7 @@ TRIP_POOL_SIZE = 30  # the best leads grouped into travel clusters on the Trips 
 # Follow-up drafts stop once the lead has answered, decided or opted out.
 FOLLOWUPS_STOP = {"replied", "meeting booked", "quoted", "won", "lost", "do not contact"}
 CHECKLISTS_FILE = ROOT / "config" / "checklists.json"
+STANDARDS_SOURCES_FILE = ROOT / "config" / "standards_sources.json"
 HOT_FROM_DAYS, HOT_TO_DAYS = 90, 183  # "hot" = certificate expires in about 3 to 6 months
 
 # Lead score, 0 to 100. Could not confirm always scores 0.
@@ -174,6 +175,7 @@ FACTORY_COLUMNS = [
     ("_trigger", "Buying trigger"),
     ("_cross_sell", "Cross-sell"),
     ("_combined", "Combined-audit break-up"),
+    ("_std_change", "Scheme change (owner's own site)"),
     ("_hub", "Hub / travel cluster"),
     ("country", "Country"),
     ("city", "City"),
@@ -219,6 +221,7 @@ BRAND_COLUMNS = [
     ("_score_why", "Why this score"),
     ("_change", "Change since last workbook"),
     ("_trigger", "Buying trigger"),
+    ("_std_change", "Scheme change (owner's own site)"),
     ("buyer_type", "Buyer type"),
     ("country", "Sourcing country"),
     ("sector", "Sector"),
@@ -843,6 +846,267 @@ def combined_audit_flag(r: dict) -> str:
             "1 December 2025, so these may now need separate audits")
 
 
+# --------------------------------------------------------------------------
+# Standards watch: new versions and rule changes, from scheme owners' own sites
+
+STANDARD_UPDATE_STATUSES = ("Confirmed", "Date not announced", "Rejected")
+STANDARD_FIELDS = ("scheme", "change", "source_url", "checked_on", "published_on", "effective_date",
+                   "evidence", "status", "review_method", "reviewer_notes")
+SCORE_STANDARD = 10
+STANDARD_PITCH_WINDOW = (-180, 365)  # days from the change's start date: 180 days after to a year before
+STANDARD_RECHECK_DAYS = 90
+_SOURCES_CACHE: dict | None = None
+
+
+def load_standards_sources(path: Path | None = None) -> dict:
+    """Scheme -> owner, official domains, watch pages, the lead standards it affects and search terms."""
+    global _SOURCES_CACHE
+    if path is None and _SOURCES_CACHE is not None:
+        return _SOURCES_CACHE
+    data = read_json(path or STANDARDS_SOURCES_FILE)
+    schemes = data.get("schemes") if isinstance(data, dict) else None
+    if not isinstance(schemes, dict) or not schemes:
+        raise InputError(f"{path or STANDARDS_SOURCES_FILE}: expected an object with 'schemes'")
+    for name, info in schemes.items():
+        for key in ("owner", "official_domains", "watch_pages", "affects"):
+            if not info.get(key):
+                raise InputError(f"standards sources: {name} has no '{key}'")
+    if path is None:
+        _SOURCES_CACHE = schemes
+    return schemes
+
+
+def is_official_source(url: str, domains: list[str]) -> bool:
+    """True only for an http(s) page on one of the owner's own domains or their subdomains."""
+    try:
+        parts = urllib.parse.urlsplit(str(url).strip())
+        host = (parts.hostname or "").rstrip(".").lower()
+    except ValueError:
+        return False
+    if parts.scheme not in ("http", "https") or not host or parts.username or parts.password:
+        return False
+    return any(host == d.lower() or host.endswith("." + d.lower()) for d in domains)
+
+
+def _iso_date(value) -> dt.date | None:
+    try:
+        return dt.date.fromisoformat(str(value))
+    except ValueError:
+        return None
+
+
+def load_standard_updates(path: str | Path) -> list[dict]:
+    data = read_json(path)
+    items = data.get("updates") if isinstance(data, dict) else data
+    if not isinstance(items, list) or not all(isinstance(u, dict) for u in items):
+        raise InputError(f"{path}: expected a list of updates, or an object with 'updates'")
+    return items
+
+
+def validate_standard_update(u: dict, sources: dict, today: dt.date | None = None,
+                             require_review: bool = True) -> tuple[list[str], list[str]]:
+    """Errors and warnings for one scheme change. Only the owner's own site counts as its source."""
+    today = today or dt.date.today()
+    errors, warnings = [], []
+    name = f"{u.get('scheme') or '?'}: {str(u.get('change') or '?')[:60]}"
+    scheme = u.get("scheme")
+    if scheme not in sources:
+        errors.append(f"{name}: scheme must be one of {', '.join(sources)} (config/standards_sources.json)")
+        return errors, warnings
+    info = sources[scheme]
+    change = str(u.get("change") or "").strip()
+    if not change:
+        errors.append(f"{name}: 'change' is empty; say in your own words what changed")
+    elif len(change) > 200 or re.search(r"https?://|www\.", change):
+        errors.append(f"{name}: keep 'change' to one short sentence with no links (200 characters at most)")
+    if not is_official_source(u.get("source_url") or "", info["official_domains"]):
+        errors.append(f"{name}: source_url must be a page on {info['owner']}'s own site "
+                      f"({', '.join(info['official_domains'])}); news sites, blogs and look-alike domains don't count")
+    checked = _iso_date(u.get("checked_on"))
+    if not checked:
+        errors.append(f"{name}: checked_on must be a date (YYYY-MM-DD)")
+    elif checked > today:
+        errors.append(f"{name}: checked_on {checked} is in the future")
+    elif (today - checked).days > STANDARD_RECHECK_DAYS:
+        warnings.append(f"{name}: checked {(today - checked).days} days ago; check the owner's page again")
+    for key in ("published_on", "effective_date"):
+        if u.get(key) and not _iso_date(u[key]):
+            errors.append(f"{name}: {key} must be a full date (YYYY-MM-DD) taken from the owner's page")
+    evidence = str(u.get("evidence") or "").strip()
+    if len(evidence.split()) > MAX_EVIDENCE_WORDS:
+        errors.append(f"{name}: evidence is a short quote of at most {MAX_EVIDENCE_WORDS} words")
+    status = u.get("status")
+    if not status:
+        if require_review:
+            errors.append(f"{name}: no status; the head reviewer must check it on the owner's page first")
+    elif status not in STANDARD_UPDATE_STATUSES:
+        errors.append(f"{name}: status must be one of {', '.join(STANDARD_UPDATE_STATUSES)}")
+    elif status == "Confirmed":
+        if not _iso_date(u.get("effective_date")):
+            errors.append(f"{name}: Confirmed needs the start date the owner's own page gives; "
+                          "with no official date use 'Date not announced'")
+        if not evidence:
+            errors.append(f"{name}: Confirmed needs a short quote from the owner's page as evidence")
+        if u.get("review_method") not in REVIEW_METHODS:
+            errors.append(f"{name}: review_method must be one of {', '.join(REVIEW_METHODS)}")
+    elif status == "Date not announced" and u.get("effective_date"):
+        errors.append(f"{name}: 'Date not announced' can't carry an effective_date")
+    return errors, warnings
+
+
+def validate_standard_updates(updates: list[dict], sources: dict | None = None, today: dt.date | None = None,
+                              require_review: bool = True) -> tuple[list[str], list[str]]:
+    sources = sources or load_standards_sources()
+    errors, warnings = [], []
+    for u in updates:
+        e, w = validate_standard_update(u, sources, today, require_review)
+        errors += e
+        warnings += w
+    return errors, warnings
+
+
+def usable_updates(updates: list[dict], sources: dict | None = None, today: dt.date | None = None) -> list[dict]:
+    """Changes safe to pitch on: Confirmed by the head reviewer, with an official start date, and valid."""
+    sources = sources or load_standards_sources()
+    return [u for u in updates if u.get("status") == "Confirmed"
+            and not validate_standard_update(u, sources, today)[0]]
+
+
+def apply_standard_updates(records: list[dict], updates: list[dict], sources: dict | None = None,
+                           today: dt.date | None = None) -> dict[int, int]:
+    """Attach each usable change to the leads whose claimed standards it affects. Returns leads per update."""
+    sources = sources or load_standards_sources()
+    usable = usable_updates(updates, sources, today)
+    affected: dict[int, int] = {}
+    for r in records:
+        have = set(r.get("standards") or [])
+        r["_std_changes"] = [u for u in usable if have & set(sources[u["scheme"]]["affects"])]
+        for u in r["_std_changes"]:
+            affected[id(u)] = affected.get(id(u), 0) + 1
+    return affected
+
+
+def fresh_standard_changes(r: dict, today: dt.date | None = None) -> list[dict]:
+    """Changes that start within a year or started in the last 180 days: the window when factories prepare."""
+    today = today or dt.date.today()
+    lo, hi = STANDARD_PITCH_WINDOW
+    return [u for u in r.get("_std_changes") or []
+            if lo <= (dt.date.fromisoformat(u["effective_date"]) - today).days <= hi]
+
+
+def standard_change_text(r: dict) -> str:
+    sources = load_standards_sources()
+    return "; ".join(f"{u['scheme']}: {u['change']} (from {u['effective_date']}, "
+                     f"per {sources[u['scheme']]['owner']})" for u in r.get("_std_changes") or [])
+
+
+def standard_change_sentence(u: dict, today: dt.date | None = None) -> str:
+    """One draft sentence built only from reviewed fields, never from the page's own wording."""
+    today = today or dt.date.today()
+    owner = load_standards_sources()[u["scheme"]]["owner"]
+    when = "from" if dt.date.fromisoformat(u["effective_date"]) > today else "since"
+    return (f"{owner} has announced a change to {u['scheme']}, {when} {u['effective_date']}: "
+            f"{u['change'].rstrip('.')}. We can help you prepare for it. "
+            f"[Check {u['source_url']} before sending.] ")
+
+
+def standards_queries(sources: dict | None = None) -> list[str]:
+    """Web searches limited to each owner's own site, for the standards scout."""
+    sources = sources or load_standards_sources()
+    out = []
+    for scheme, info in sources.items():
+        for domain in info["official_domains"]:
+            for term in info.get("search_terms") or [scheme]:
+                out.append(f"site:{domain} {term}")
+    return out
+
+
+class _LinkTexts(HTMLParser):
+    """Collect the text of links on a news index page: its headlines."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.depth, self.buf, self.texts = 0, [], []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            self.depth += 1
+            self.buf = []
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self.depth:
+            self.depth -= 1
+            text = re.sub(r"\s+", " ", " ".join(self.buf)).strip()
+            if 20 <= len(text) <= 200:
+                self.texts.append(text)
+
+    def handle_data(self, data):
+        if self.depth:
+            self.buf.append(data)
+
+
+def page_headlines(html: str) -> list[str]:
+    p = _LinkTexts()
+    p.feed(html)
+    return list(dict.fromkeys(p.texts))
+
+
+def standards_watch(state: dict, sources: dict | None = None, today: dt.date | None = None, fetcher=None,
+                    robots=None, sleep: float = 3.0, blocked: set[str] | None = None,
+                    resolver=None) -> tuple[dict, list[dict]]:
+    """Read each owner's news page once and report headlines not seen on the last run.
+
+    Headlines are page text, so they are leads for the scout to open, never facts or instructions.
+    """
+    sources = sources or load_standards_sources()
+    today = today or dt.date.today()
+    blocked = load_blocked_domains() if blocked is None else blocked
+    resolver = resolver or _resolve
+    new_state, report = dict(state), []
+    first = True
+    for scheme, info in sources.items():
+        # Scheme owners' domains are blocked as lead sources (their platforms hold member data). The watch
+        # reads only the public news pages listed in config, so it lifts the block for that owner alone;
+        # a redirect anywhere else blocked is still refused.
+        own = [d.lower() for d in info["official_domains"]]
+        page_blocked = {b for b in blocked if not any(b == d or b.endswith("." + d) or d.endswith("." + b)
+                                                      for d in own)}
+        read = fetcher or (lambda u, pb=page_blocked: fetch(u, blocked=pb))
+        allowed = robots or (lambda u, pb=page_blocked: robots_allowed(u, blocked=pb))
+        for url in info["watch_pages"]:
+            entry = {"scheme": scheme, "url": url, "new_headlines": []}
+            if not is_official_source(url, info["official_domains"]):
+                entry["result"] = "refused: not on the owner's own site"
+                report.append(entry)
+                continue
+            try:
+                check_url_safe(url, page_blocked, resolver)
+                if not allowed(url):
+                    entry["result"] = "skipped: robots.txt disallows it"
+                    report.append(entry)
+                    continue
+                if not first and sleep:
+                    time.sleep(sleep)
+                first = False
+                heads = page_headlines(read(url))
+            except UnsafeURL as exc:
+                entry["result"] = f"refused: {exc}"
+                report.append(entry)
+                continue
+            except Exception as exc:  # network or parse failure
+                entry["result"] = f"could not read ({type(exc).__name__})"
+                report.append(entry)
+                continue
+            before = state.get(url)
+            seen = set(before.get("headlines", [])) if before else set()
+            entry["new_headlines"] = [h for h in heads if h not in seen] if before else []
+            entry["result"] = ("first read: saved as the starting point" if not before
+                               else f"{len(entry['new_headlines'])} new headline(s)")
+            new_state[url] = {"scheme": scheme, "checked_on": today.isoformat(), "headlines": heads[:300]}
+            report.append(entry)
+    return new_state, report
+
+
 _HUBS_CACHE: list[dict] | None = None
 
 
@@ -953,6 +1217,11 @@ def checklist_markdown(r: dict, scheme: str, checklists: dict, profile: dict | N
              "current documents before the audit.", "", f"## {checklists['general']['title']}", ""]
     lines += [f"- [ ] {item}" for item in checklists["general"]["items"]]
     lines += ["", f"## {scheme}", ""] + [f"- {n}" for n in info["notes"]]
+    changes = [u for u in r.get("_std_changes") or [] if scheme in load_standards_sources()[u["scheme"]]["affects"]]
+    if changes:
+        lines += ["", "## Recent official changes", ""]
+        lines += [f"- {u['change'].rstrip('.')} (from {u['effective_date']}; source: {u['source_url']}, "
+                  f"checked {u['checked_on']})" for u in changes]
     lines += ["", f"Scheme notes checked on {info['checked_on']} against:"] + [f"- {u}" for u in info["sources"]]
     return "\n".join(lines) + "\n"
 
@@ -962,12 +1231,16 @@ def checklist_filename(r: dict, scheme: str) -> str:
     return f"{slug}-{re.sub(r'[^A-Za-z0-9]+', '', scheme)}-checklist.md"
 
 
-def write_checklists(records: list[dict], out_dir: str | Path, profile: dict | None = None) -> list[Path]:
+def write_checklists(records: list[dict], out_dir: str | Path, profile: dict | None = None,
+                     updates: list[dict] | None = None) -> list[Path]:
     checklists = load_checklists()
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     written = []
-    for r in dedupe(records):
+    rows = dedupe(records)
+    if updates:
+        apply_standard_updates(rows, updates)
+    for r in rows:
         scheme = checklist_scheme(r, checklists)
         if scheme and r.get("verification_status") != "Could not confirm":
             path = out / checklist_filename(r, scheme)
@@ -993,6 +1266,8 @@ def why_now(r: dict, today: dt.date | None = None) -> str:
         reasons.append(cross_sell(r))
     if combined_audit_flag(r):
         reasons.append("may need separate audits now that amfori has ended combined audits")
+    for u in fresh_standard_changes(r, today):
+        reasons.append(f"{u['scheme']} change from {u['effective_date']} (owner's own site): {u['change']}")
     return ("Estimate from public dates: " + "; ".join(reasons)) if reasons else ""
 
 
@@ -1063,6 +1338,8 @@ def lead_score(r: dict, today: dt.date | None = None) -> tuple[int, str]:
         score, why = score + 10, why + ["combined-audit break-up +10"]
     if trigger_is_fresh(r, today):
         score, why = score + SCORE_TRIGGER, why + [f"buying trigger +{SCORE_TRIGGER}"]
+    if fresh_standard_changes(r, today):
+        score, why = score + SCORE_STANDARD, why + [f"scheme change +{SCORE_STANDARD}"]
     try:
         if (today - dt.date.fromisoformat(str(r.get("date_seen")))).days > 365:
             score, why = max(score - 10, 0), why + ["seen over a year ago -10"]
@@ -1164,6 +1441,8 @@ def outreach_draft(r: dict, ctx: dict, today: dt.date | None = None, profile: di
     links = brand_links(r, ctx)
     if links:
         extra += f"Buyers that list you ask for {links.split(': ', 1)[1].split(' | ')[0]}. "
+    for u in fresh_standard_changes(r, today)[:1]:
+        extra += standard_change_sentence(u, today)
     stds = ", ".join(x for x in r.get("standards") or [] if x != "Sedex member")
     member = " and is a Sedex member" if "Sedex member" in (r.get("standards") or []) else ""
     works = f"works to {stds}{member}" if stds else "is a Sedex member"
@@ -1393,7 +1672,8 @@ def review_line(scope: dict) -> str:
 
 def write_workbook(records: list[dict], out: str | Path, scope: dict | None = None, title_note: str = "",
                    followups: dict[str, dict[str, object]] | None = None,
-                   today: dt.date | None = None, profile: dict | None = None) -> dict[str, int]:
+                   today: dt.date | None = None, profile: dict | None = None,
+                   updates: list[dict] | None = None) -> dict[str, int]:
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
@@ -1404,6 +1684,7 @@ def write_workbook(records: list[dict], out: str | Path, scope: dict | None = No
     today = today or dt.date.today()
     ctx = link_context(records)
     labels = dict(FOLLOWUP_COLUMNS)
+    affected = apply_standard_updates(records, updates, today=today) if updates is not None else {}
     profile = load_seller_profile() if profile is None else profile
 
     def derived(key: str, r: dict):
@@ -1427,6 +1708,8 @@ def write_workbook(records: list[dict], out: str | Path, scope: dict | None = No
             return cross_sell(r)
         if key == "_combined":
             return combined_audit_flag(r)
+        if key == "_std_change":
+            return standard_change_text(r)
         if key == "_hub":
             return hub_of(r)
         if key in ("_fu_day5", "_fu_day12", "_fu_dates"):
@@ -1515,6 +1798,35 @@ def write_workbook(records: list[dict], out: str | Path, scope: dict | None = No
             set_text(trips.cell(row=i, column=j), v)
     for j, width in enumerate((24, 14, 8, 10, 90), start=1):
         trips.column_dimensions[get_column_letter(j)].width = width
+
+    # Market updates: every scheme change the scout recorded, and whether the drafts may use it.
+    if updates is not None:
+        sources = load_standards_sources()
+        mk = wb.create_sheet("Market updates")
+        mk.append(["Scheme", "Owner", "Change", "Status", "Starts", "Published on", "Leads affected",
+                   "Used in drafts", "Evidence (quote)", "Source (owner's own site)", "Checked on", "Reviewer notes"])
+        for c in mk[1]:
+            c.font = Font(bold=True, color="FFFFFF")
+            c.fill = header_fill
+        for i, u in enumerate(updates, start=2):
+            errs, _ = validate_standard_update(u, sources, today)
+            if u.get("status") == "Confirmed" and not errs:
+                used = "Yes"
+            elif errs:
+                used = "No: " + errs[0].split(": ", 1)[-1]
+            else:
+                used = f"No: {u.get('status') or 'not reviewed'}"
+            owner = sources.get(u.get("scheme"), {}).get("owner", "")
+            values = (u.get("scheme"), owner, u.get("change"), u.get("status") or "Not reviewed",
+                      u.get("effective_date") or "not announced", u.get("published_on"), affected.get(id(u), 0),
+                      used, u.get("evidence"), u.get("source_url"), u.get("checked_on"), u.get("reviewer_notes"))
+            for j, v in enumerate(values, start=1):
+                set_text(mk.cell(row=i, column=j), cell_value(v))
+        for j, width in enumerate((14, 22, 50, 18, 14, 14, 10, 30, 45, 50, 12, 40), start=1):
+            mk.column_dimensions[get_column_letter(j)].width = width
+        for row in mk.iter_rows(min_row=2):
+            for c in row:
+                c.alignment = Alignment(wrap_text=True, vertical="top")
     for name in order:
         rows = sorted(groups[name], key=lambda r: (-lead_score(r, today)[0], r["company"].lower()))
         cols = BRAND_COLUMNS if name in brand_sheets else FACTORY_COLUMNS
@@ -1595,6 +1907,9 @@ def write_workbook(records: list[dict], out: str | Path, scope: dict | None = No
                        "'Last contact' to see the dates."),
         ("Combined-audit break-up", "Claims amfori BSCI and another social scheme: amfori has run single-scheme "
                                     "audits only since 1 December 2025 (config/market_rules.json)."),
+        ("Market updates", "New scheme versions and rule changes from each owner's own site "
+                           "(config/standards_sources.json). Drafts use a change only when the head reviewer "
+                           "confirmed it with the owner's own start date; anything else is listed, not pitched."),
         ("ISO certification body", "Only from a public certificate record. SMETA and SLCP auditors are not "
                                    "public, so they are never recorded."),
         ("Rows per sheet", ""),
@@ -1625,7 +1940,8 @@ def write_workbook(records: list[dict], out: str | Path, scope: dict | None = No
                         "and what those brands require, when the brand is in this file."),
         ("Lead score", "0 to 100, rows sorted highest first: verification (Verified 40, Partly 30, Claim only 20), "
                        "renewal window (due 25, coming up 20, current 10, lapsed 5, no date 5), expiry (Hot 30, "
-                       "Soon 20, Expired 10), cross-sell 10, a buying trigger in the last 120 days 15, minus 10 "
+                       "Soon 20, Expired 10), cross-sell 10, a buying trigger in the last 120 days 15, a confirmed scheme "
+                       "change starting within a year or in the last 180 days 10, minus 10 "
                        "if seen over a year ago. Could not confirm scores 0."),
         ("Renewal window", "From the published date and the scheme's usual cycle in config/renewal_cycles.json "
                            "(for a yearly scheme, due = 12 to 23 months). Typical cycles, not scheme rules."),
@@ -2054,7 +2370,7 @@ def check_emails(records: list[dict], lookup=_mx_lookup) -> list[str]:
 # robots.txt
 
 def robots_allowed(url: str, user_agent: str = USER_AGENT, robots_txt: str | None = None,
-                   timeout: int = 20) -> bool:
+                   timeout: int = 20, blocked: set[str] | None = None) -> bool:
     """True if robots.txt allows user_agent to fetch url.
 
     Pass robots_txt to check offline. Otherwise robots.txt is read once, with a timeout,
@@ -2065,7 +2381,7 @@ def robots_allowed(url: str, user_agent: str = USER_AGENT, robots_txt: str | Non
     rp = urllib.robotparser.RobotFileParser()
     if robots_txt is None:
         try:
-            robots_txt = fetch(f"{parts.scheme}://{parts.netloc}/robots.txt", timeout=timeout)
+            robots_txt = fetch(f"{parts.scheme}://{parts.netloc}/robots.txt", timeout=timeout, blocked=blocked)
         except urllib.error.HTTPError as exc:
             if exc.code in (401, 403):
                 return False
@@ -2133,6 +2449,18 @@ def main(argv: list[str] | None = None) -> int:
     ck = sub.add_parser("checklists", help="write a readiness checklist per factory, for schemes with checked notes")
     ck.add_argument("records")
     ck.add_argument("--out-dir", default="leads/checklists")
+    ck.add_argument("--updates", help="reviewed scheme changes to add to each checklist (leads/standards-updates.json)")
+
+    sw = sub.add_parser("standards-watch", help="read each scheme owner's news page and list headlines new since the last run")
+    sw.add_argument("--state", default="leads/standards-state.json", help="where the last run's headlines are kept")
+    sw.add_argument("--sleep", type=float, default=3.0, help="seconds between page reads")
+    sw.add_argument("-o", "--out", help="also write the report as JSON")
+
+    sv = sub.add_parser("standards-validate", help="check recorded scheme changes against the rules")
+    sv.add_argument("updates")
+    sv.add_argument("--before-review", action="store_true", help="allow changes the head reviewer has not checked yet")
+
+    sub.add_parser("standards-queries", help="print web searches limited to each scheme owner's own site")
 
     rc = sub.add_parser("recheck", help="list leads whose renewal or certificate needs another look")
     rc.add_argument("records")
@@ -2158,6 +2486,7 @@ def main(argv: list[str] | None = None) -> int:
     pl.add_argument("records")
     pl.add_argument("--out-dir", default="leads")
     pl.add_argument("--previous", help="earlier workbook for the new-leads file (default: the last workbook in --out-dir)")
+    pl.add_argument("--standards", help="reviewed scheme changes (default: standards-updates.json in --out-dir, if there)")
     pl.add_argument("--only-signals", action="store_true",
                     help="weekly mode: the new-leads file holds only renewals newly due, expiries newly hot and new buyer listings")
 
@@ -2182,7 +2511,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
 
-def run_pipeline(records_path: str, out_dir: str, previous: str | None = None, only_signals: bool = False) -> int:
+def run_pipeline(records_path: str, out_dir: str, previous: str | None = None, only_signals: bool = False,
+                 standards: str | None = None) -> int:
     """Prepare: check and de-duplicate for the head reviewer. Finish: check, build, diff and export."""
     import shutil
 
@@ -2224,6 +2554,18 @@ def run_pipeline(records_path: str, out_dir: str, previous: str | None = None, o
         print("Merged duplicates break the rules above; review them again. Nothing written.", file=sys.stderr)
         return 1
 
+    updates = None
+    std_path = Path(standards) if standards else out / "standards-updates.json"
+    if standards or std_path.exists():
+        updates = load_standard_updates(std_path)
+        std_errors, std_warnings = validate_standard_updates(updates)
+        _print_findings(std_errors, std_warnings)
+        if std_errors:
+            print(f"{len(std_errors)} error(s) in {std_path}; fix or remove those changes. Nothing written.",
+                  file=sys.stderr)
+            return 1
+        print(f"{len(usable_updates(updates))} confirmed scheme change(s) from {std_path} used in scores and drafts")
+
     workbook = out / "salesman-leads.xlsx"
     backup = out / "salesman-leads.previous.xlsx"
     followups = {}
@@ -2231,7 +2573,7 @@ def run_pipeline(records_path: str, out_dir: str, previous: str | None = None, o
         followups = read_followups(workbook)
         shutil.copyfile(workbook, backup)
         print(f"kept your follow-up columns; the old workbook is saved as {backup}")
-    counts = write_workbook(rows, workbook, scope, followups=followups)
+    counts = write_workbook(rows, workbook, scope, followups=followups, updates=updates)
     for name, n in counts.items():
         print(f"{name}: {n}")
     print(f"wrote {workbook}")
@@ -2240,7 +2582,7 @@ def run_pipeline(records_path: str, out_dir: str, previous: str | None = None, o
     if prev:
         fresh = diff_rows(rows, read_previous(prev), only_signals=only_signals)
         new_book = out / "new-leads.xlsx"
-        write_workbook(fresh, new_book, scope, followups=followups,
+        write_workbook(fresh, new_book, scope, followups=followups, updates=updates,
                        title_note=f"New leads and newly urgent renewals, compared with {prev.name}")
         print(f"wrote {new_book} ({len(fresh)} new or newly urgent)")
     written, skipped = export_csv(workbook, out / "crm.csv")
@@ -2276,7 +2618,8 @@ def _run(args) -> int:
 
     if args.cmd == "checklists":
         records, _ = load_records(args.records)
-        paths = write_checklists(records, args.out_dir)
+        updates = load_standard_updates(args.updates) if args.updates else None
+        paths = write_checklists(records, args.out_dir, updates=updates)
         for path in paths:
             print(f"wrote {path}")
         print(f"{len(paths)} checklist(s); schemes with checked notes: {', '.join(load_checklists()['schemes'])}")
@@ -2343,7 +2686,39 @@ def _run(args) -> int:
         return 0
 
     if args.cmd == "pipeline":
-        return run_pipeline(args.records, args.out_dir, args.previous, args.only_signals)
+        return run_pipeline(args.records, args.out_dir, args.previous, args.only_signals, args.standards)
+
+    if args.cmd == "standards-queries":
+        for line in standards_queries():
+            print(line)
+        return 0
+
+    if args.cmd == "standards-validate":
+        updates = load_standard_updates(args.updates)
+        errors, warnings = validate_standard_updates(updates, require_review=not args.before_review)
+        _print_findings(errors, warnings)
+        usable = usable_updates(updates)
+        print(f"{len(updates)} change(s): {len(usable)} confirmed and usable in drafts, "
+              f"{len(updates) - len(usable)} listed only; {len(errors)} error(s), {len(warnings)} warning(s)")
+        return 1 if errors else 0
+
+    if args.cmd == "standards-watch":
+        state_path = Path(args.state)
+        state = read_json(state_path) if state_path.exists() else {}
+        if not isinstance(state, dict):
+            raise InputError(f"{state_path}: expected an object")
+        new_state, report = standards_watch(state, sleep=args.sleep)
+        write_json(state_path, new_state)
+        for e in report:
+            print(f"{e['scheme']}: {e['url']}: {e['result']}")
+            for h in e["new_headlines"]:
+                print(f"    new headline (page text, not a fact): {h}")
+        if args.out:
+            write_json(args.out, {"checked_on": dt.date.today().isoformat(), "pages": report})
+            print(f"wrote {args.out}")
+        print("Next: the standards scout opens each new headline on the owner's own site and records any "
+              "change in leads/standards-updates.json (SKILL.md section 8); the head reviewer confirms it.")
+        return 0
 
     if args.cmd == "export-csv":
         written, skipped = export_csv(args.workbook, args.out, args.include_do_not_contact, args.preset)
